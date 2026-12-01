@@ -1022,10 +1022,20 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
  */
 export function proofText(src, title, file, read) {
   const s = String(src);
-  // Where a test(...) call ends: its brackets matched, text in quotes skipped.
+  // Where a test(...) call ends: its brackets matched, text in quotes, comments and regexes skipped — an apostrophe in a
+  // comment ("isn't") or a /can't/ read as a quote cut the next test out of its own proof (2026-12-01, EHS TEST-00958).
   const endOf = (from) => {
-    for (let i = s.indexOf("(", from), depth = 0; i >= 0 && i < s.length; i++) {
+    for (let i = s.indexOf("(", from), depth = 0, inClass; i >= 0 && i < s.length; i++) {
       const ch = s[i];
+      if (ch === "/" && s[i + 1] === "/") { i = s.indexOf("\n", i); if (i < 0) break; continue; }
+      if (ch === "/" && s[i + 1] === "*") { i = s.indexOf("*/", i + 2) + 1; if (i <= 0) break; continue; }
+      // ponytail: a regex is a / after an operator or bracket (not after a value, where it divides); `return /x/` is missed
+      let b = i - 1;
+      while (b >= 0 && /\s/.test(s[b])) b--;
+      if (ch === "/" && (b < 0 || "(,=:[!&|?{};+-*%<>~^".includes(s[b]))) {
+        for (i++, inClass = false; i < s.length && s[i] !== "\n" && (s[i] !== "/" || inClass); i++) { if (s[i] === "\\") i++; else if (s[i] === "[") inClass = true; else if (s[i] === "]") inClass = false; }
+        continue;
+      }
       if (ch === '"' || ch === "'" || ch === "`") { for (i++; i < s.length && s[i] !== ch; i++) if (s[i] === "\\") i++; continue; }
       if (ch === "(") depth++;
       else if (ch === ")" && --depth === 0) return s[i + 1] === ";" ? i + 2 : i + 1;

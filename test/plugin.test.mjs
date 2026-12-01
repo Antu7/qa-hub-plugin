@@ -1752,3 +1752,17 @@ test("GitHub not set up for the project: in a developer's code folder Claude is 
     assert.doesNotMatch(JSON.parse((await hook("hooks/session-start.mjs", { cwd: app, session_id: "qa" }, env)).out).hookSpecificOutput.additionalContext, /CAN'T BE WRITTEN/);
   } finally { devOff = null; moreTests = []; fs.rmSync(repo, { recursive: true, force: true }); }
 });
+
+// 2026-12-01, EHS TEST-00958: the same cut as the connector's try.mjs — an apostrophe in a neighbour's comment hid a test's
+// own qahub.signInAs, so it wasn't saved untried. The two must compute the same text.
+test("a test's proof keeps its own code past a neighbour's comment or regex with a quote in it", async () => {
+  const { proofText } = await import("../server/index.mjs");
+  const { proofText: theirs } = await import("../../test_automation/packages/cli/bin/try.mjs").catch(() => ({}));
+  const b = 'test("B", async ({ page, qahub }) => {\n  await qahub.signInAs(page, "emily");\n});\n';
+  for (const odd of ["// Sarah isn't offered as an approver", "/* the \"manager */", "await page.getByText(/can't save/).isVisible();", "const r = /[\"]/g;"]) {
+    const a = `test("A", async ({ page }) => {\n  ${odd}\n  const half = 4 / 2, path = \`a/b\`;\n});\n`;
+    assert.match(proofText(a + b, "B"), /signInAs\(page, "emily"\)/, odd);
+    assert.equal(proofText(a + b, "A").trim(), a.trim(), odd);
+    if (theirs) assert.equal(proofText(a + b, "B"), theirs(a + b, "B"), odd);
+  }
+});
