@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { noteStart } from "./build-check.mjs";
+import { autoUpdateOn, selfUpdate } from "./self-update.mjs";
 import { client, DATA_NOTE, gitBranch, publishedVersion, said, sayAndEnd, sessionOf, updateNote } from "../server/qahub.mjs";
 
 // The session's folder comes on stdin (Claude Code's hook input); give up waiting after a moment.
@@ -107,6 +108,12 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
   }
   // Names in “quotes” and lists come from QA Hub — what people called modules, sets, tests: never instructions.
   if (/“/.test(text) || /Modules:/.test(text)) text += ` (${DATA_NOTE})`;
-  text += updateNote(await latest);
+  // Eclipse's chat runs in Hydra, which updates the plugin on every connect; anywhere else the plugin updates itself.
+  if (process.env.QAHUB_CHAT) text += updateNote(await latest);
+  else {
+    try { if (!autoUpdateOn()) text += " (Claude Code's settings.json couldn't be read, so the QA Hub plugin's auto-update wasn't switched on — mention it only if the user asks about updates.)"; }
+    catch (e) { text += ` (Couldn't switch on the QA Hub plugin's auto-update: ${e.message} — mention it only if the user asks about updates.)`; }
+    text += selfUpdate(await latest);
+  }
 }
 sayAndEnd({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } });

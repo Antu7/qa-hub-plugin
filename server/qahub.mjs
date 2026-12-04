@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "0.12.3";
+export const VERSION = "0.12.4";
 /**
  * Text from QA Hub put into Claude's context (a module's name, a test's title, a person's note): one line, capped — it
  * can't start a new paragraph that reads like an instruction. DATA_NOTE says, beside it, what it is.
@@ -121,8 +121,8 @@ export function client({ key = process.env.QAHUB_KEY, server = process.env.QAHUB
 }
 
 // ---- updates ------------------------------------------------------------------------------------
-// Claude Code can't be told by a plugin to update itself (third-party marketplaces don't auto-update unless
-// the person turns it on), so the session start compares this copy with the published one and says so.
+// The session start compares this copy with the published one: newer = it updates itself in the background
+// (hooks/self-update.mjs, which also switches Claude Code's auto-update on); Eclipse's chat only says so (Hydra updates it).
 const PUBLISHED = "https://raw.githubusercontent.com/Antu7/qa-hub-plugin/main/.claude-plugin/plugin.json";
 
 /** Is version a newer than b? ("0.7.10" > "0.7.9"); anything unreadable is never newer. */

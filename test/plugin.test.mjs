@@ -8,9 +8,14 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { gitBranch, newer, serverUrl, updateNote, DEFAULT_SERVER } from "../server/qahub.mjs";
+import { autoUpdateOn, selfUpdate } from "../hooks/self-update.mjs";
 import { appRoot, describeProject, describeRun, pathProblem, provenTests, readAppFile, tools, unprovenTests } from "../server/index.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Every hook these tests start inherits this: the session start's self-update writes Claude Code's settings and may start
+// `claude plugin update` — never the real ones of whoever runs the tests.
+process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-claude-"));
+process.env.CLAUDE_CODE_EXECPATH = path.join(process.env.CLAUDE_CONFIG_DIR, "no-claude-here");
 const KEYS = { "qh_good": true, "qh_expired": false, "qh_nopc": true }; // qh_nopc: no computer connected // key → plan active; anything else is revoked
 const pushed = [];
 let projectReads = 0; // GET /api/v1/projects/freight — the heavy project summary
@@ -1765,4 +1770,77 @@ test("a test's proof keeps its own code past a neighbour's comment or regex with
     assert.equal(proofText(a + b, "A").trim(), a.trim(), odd);
     if (theirs) assert.equal(proofText(a + b, "B"), theirs(a + b, "B"), odd);
   }
+});
+
+test("the plugin switches Claude Code's auto-update on for itself — once, keeping every other setting; a settings file it can't read is left alone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-set-"));
+  const file = path.join(dir, "nested", "settings.json");
+  assert.equal(autoUpdateOn(file), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { extraKnownMarketplaces: { qahub: { source: { source: "github", repo: "Antu7/qa-hub-plugin" }, autoUpdate: true } } });
+  const mine = path.join(dir, "mine.json");
+  fs.writeFileSync(mine, JSON.stringify({ theme: "dark", extraKnownMarketplaces: { qahub: { source: { source: "github", repo: "fork/x" } }, other: { autoUpdate: false } } }));
+  assert.equal(autoUpdateOn(mine), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(mine, "utf8")), { theme: "dark", extraKnownMarketplaces: { qahub: { source: { source: "github", repo: "fork/x" }, autoUpdate: true }, other: { autoUpdate: false } } });
+  const before = fs.readFileSync(mine, "utf8"); fs.writeFileSync(mine, before.trim()); // already on: not written again
+  assert.equal(autoUpdateOn(mine), true);
+  assert.equal(fs.readFileSync(mine, "utf8"), before.trim());
+  const broken = path.join(dir, "broken.json"); fs.writeFileSync(broken, "{ not json");
+  assert.equal(autoUpdateOn(broken), false);
+  assert.equal(fs.readFileSync(broken, "utf8"), "{ not json");
+});
+
+test("a newer plugin published: it installs itself in the background, at most every 10 minutes, and Claude says restart; a failed try is said with the commands", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-up-"));
+  const runs = [];
+  const run = (cmd, args, opts) => { runs.push({ cmd, args, opts }); return { on() { return this; }, unref() {} }; };
+  const env = { CLAUDE_CODE_EXECPATH: "/opt/claude" };
+  assert.equal(selfUpdate("0.12.3", { current: "0.12.3", run, dir, env }), "");
+  assert.equal(selfUpdate(null, { current: "0.12.3", run, dir, env }), "");
+  assert.equal(runs.length, 0);
+  const now = Date.now();
+  const said = selfUpdate("0.12.9", { current: "0.12.3", run, dir, env, now });
+  assert.match(said, /0\.12\.3 → 0\.12\.9[^\n]*updating itself[^\n]*restart Claude Code/);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].cmd, process.execPath);
+  assert.equal(runs[0].opts.detached, true);
+  assert.match(runs[0].args[1], /"\/opt\/claude"[\s\S]*"marketplace", "update", "qahub"[\s\S]*"update", "qahub@qahub", "--json"/);
+  assert.equal(selfUpdate("0.12.9", { current: "0.12.3", run, dir, env, now: now + 60_000 }), said, "a second session soon after: no second try");
+  assert.equal(runs.length, 1);
+  selfUpdate("0.12.9", { current: "0.12.3", run, dir, env, now: now + 11 * 60_000 });
+  assert.equal(runs.length, 2, "still behind 10 minutes later: tried again");
+  fs.writeFileSync(path.join(dir, "qahub-plugin-update-0.12.9.json"), JSON.stringify({ error: "git: could not resolve github.com" }));
+  const failed = selfUpdate("0.12.9", { current: "0.12.3", run, dir, env, now: now + 12 * 60_000 });
+  assert.match(failed, /claude plugin marketplace update qahub[\s\S]*claude plugin update qahub@qahub[\s\S]*couldn't: git: could not resolve github\.com/);
+  assert.equal(runs.length, 2, "a failed try is said, not repeated in the same breath");
+  assert.equal(fs.existsSync(path.join(dir, "qahub-plugin-update-0.12.9.json")), false, "the next start tries again");
+});
+
+test("the background update really runs Claude Code's two commands and keeps what happened", { skip: process.platform === "win32" && "a shebang script" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-bg-"));
+  const log = path.join(dir, "calls.txt");
+  const fake = (name, answer) => {
+    const f = path.join(dir, name);
+    fs.writeFileSync(f, `#!${process.execPath}\nrequire("fs").appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ") + "\\n");\n${answer}\n`);
+    fs.chmodSync(f, 0o755);
+    return f;
+  };
+  const stampOf = (v) => path.join(dir, `qahub-plugin-update-${v}.json`);
+  const settle = async (v) => { for (let i = 0; i < 100; i++) { const t = fs.readFileSync(stampOf(v), "utf8"); if (t) return JSON.parse(t); await new Promise((ok) => setTimeout(ok, 100)); } throw new Error("the background update never finished"); };
+  selfUpdate("0.13.0", { current: "0.12.3", dir, env: { ...process.env, CLAUDE_CODE_EXECPATH: fake("claude-ok", `if (process.argv[3] === "update" && process.argv[2] === "plugin") console.log(JSON.stringify({ outcome: "ok", updateOutcome: "updated", newVersion: "0.13.0" }));`) } });
+  assert.deepEqual(await settle("0.13.0"), { ok: true, to: "0.13.0" });
+  assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["plugin marketplace update qahub", "plugin update qahub@qahub --json"]);
+  // `claude plugin update` exits 0 when it fails: its JSON says so.
+  selfUpdate("0.13.1", { current: "0.12.3", dir, env: { ...process.env, CLAUDE_CODE_EXECPATH: fake("claude-no", `if (process.argv[3] === "update" && process.argv[2] === "plugin") console.log(JSON.stringify({ outcome: "error", message: "Plugin qahub not found" }));`) } });
+  assert.deepEqual(await settle("0.13.1"), { error: "Plugin qahub not found" });
+  selfUpdate("0.13.2", { current: "0.12.3", dir, env: { ...process.env, CLAUDE_CODE_EXECPATH: path.join(dir, "nothing") } });
+  assert.match((await settle("0.13.2")).error, /ENOENT/);
+});
+
+test("every session start switches the plugin's auto-update on in Claude Code's settings — never inside Eclipse's chat, where Hydra updates it", async () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-cfg-"));
+  await hook("hooks/session-start.mjs", { cwd: app }, { CLAUDE_PLUGIN_OPTION_API_KEY: "qh_good", CLAUDE_PLUGIN_OPTION_SERVER: base, CLAUDE_CONFIG_DIR: cfg });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(cfg, "settings.json"), "utf8")).extraKnownMarketplaces.qahub.autoUpdate, true);
+  const chat = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-cfg-"));
+  await hook("hooks/session-start.mjs", { cwd: app }, { CLAUDE_PLUGIN_OPTION_API_KEY: "qh_good", CLAUDE_PLUGIN_OPTION_SERVER: base, CLAUDE_CONFIG_DIR: chat, QAHUB_CHAT: "1" });
+  assert.equal(fs.existsSync(path.join(chat, "settings.json")), false);
 });
