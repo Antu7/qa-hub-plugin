@@ -568,7 +568,7 @@ test("qahub_plan: test cases before code; says whether a person reviews them; re
   assert.match(said, /“Archive a quote” was dropped by a person/);
   planReview = true;
   said = await t.qahub_plan(plan);
-  assert.match(said, /waiting for a person to approve in QA Hub[\s\S]*\/p\/freight\/tests/);
+  assert.match(said, /waiting for a person to approve in QA Hub[\s\S]*\/p\/freight\/tests\?from=approval/);
   assert.match(said, /never sit waiting[\s\S]*next session in this project writes them/); // waiting for a person never holds the session (2026-11-01)
   assert.match(said, /Only if the user says they'll decide right now: qahub_wait_review \{ tests: \["TEST-00010"\] \}/);
   planReview = false;
