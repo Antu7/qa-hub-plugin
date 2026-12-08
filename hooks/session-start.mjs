@@ -3,7 +3,7 @@
 // What it finds becomes context for Claude — so a bad key is said once, plainly, before any work.
 // Never prints the key. Never blocks the session: each call to QA Hub gets 3 s, so QA Hub being slow or
 // down costs a few seconds at most. In a folder that isn't linked to QA Hub it says one short line.
-import { appRoot, gitRepos, linkedProject, rememberProject } from "../server/index.mjs";
+import { appRoot, describeMobile, gitRepos, linkedProject, rememberProject } from "../server/index.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -85,6 +85,8 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       if (found) text += ` ${found}`;
       if (s?.failed?.code === "forbidden") text += ` NO ACCESS: you don't have access to the QA Hub project “${project}” — ask an admin (or its project manager) to add you. Until then the qahub tools can't read or save its tests; tell the user once.`;
       if (s?.tests && s?.modules) text += ` This folder sends tests to ${project}: ${s.tests.filter((t) => !t.waitingFor).length} tests. Modules: ${s.modules.slice(0, 40).map((m) => `${said(m.name)} (${said(m.path)})`).join(", ") || "none yet"}${s.modules.length > 40 ? ", …" : ""}. Sets: ${s.sets?.map((x) => said(x.name)).join(", ") || "none"}. Teammates and people recording add tests too — before writing one, read qahub_project and check qahub_find so nothing is written twice; read qahub_knowledge before the app\'s code, and qahub_learn what you read; qahub_pull before editing a shared test file.`;
+      // A project with a mobile app: said up front, so a test for it is written as a phone test ({ app }), never a page test.
+      if (s?.tests && describeMobile(s)) text += ` ${describeMobile(s)}`;
       // Plans a person approved that nobody wrote yet (the session that planned them ended while they waited for review):
       // whichever developer's Claude or agent opens this project next writes them.
       const approved = (s?.tests ?? []).filter((t) => t.stage === "approved");

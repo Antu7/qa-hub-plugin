@@ -25,7 +25,8 @@ const wordy = (s) => s.length >= 2 && s.length <= 60 && /\p{L}/u.test(s) && !/^(
  * back whenever any test quoted the same word. Text a person reads has a capital, a non-ASCII letter or punctuation.
  */
 const codeLike = (s) => /^[a-z0-9_./: -]+$/.test(s);
-const TEST_ID = /(?:data-(?:testid|test-id|test|cy|qa)|testid|test_id)["']?\s*[=:]\s*(["'`])((?:\\.|(?!\1)[^\\\n])+)\1/gi;
+// A mobile app's ids too — what a phone test's app.id("…") looks for: accessibilityIdentifier("title") / = "title", android:id="@+id/title".
+const TEST_ID = /(?:data-(?:testid|test-id|test|cy|qa)|testid|test_id|accessibilityIdentifier|android:id)["']?\s*[=:(]\s*(["'`])(?:@\+?id\/)?((?:\\.|(?!\1)[^\\\n])+)\1/gi;
 function wordsIn(code) {
   const out = new Set();
   for (const m of code.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g)) if (wordy(m[2].trim()) && !codeLike(m[2].trim())) out.add(m[2].trim());

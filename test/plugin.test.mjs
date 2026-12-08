@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { gitBranch, newer, serverUrl, updateNote, DEFAULT_SERVER } from "../server/qahub.mjs";
 import { autoUpdateOn, selfUpdate } from "../hooks/self-update.mjs";
-import { appRoot, describeProject, describeRun, pathProblem, provenTests, readAppFile, tools, unprovenTests } from "../server/index.mjs";
+import { alsoStarted, appRoot, describeMobile, describeProject, describeRun, pathProblem, provenTests, readAppFile, tools, TOOLS, unprovenTests } from "../server/index.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Every hook these tests start inherits this: the session start's self-update writes Claude Code's settings and may start
@@ -20,6 +20,7 @@ const KEYS = { "qh_good": true, "qh_expired": false, "qh_nopc": true }; // qh_no
 const pushed = [];
 let projectReads = 0; // GET /api/v1/projects/freight — the heavy project summary
 let moreTests = []; // tests one case adds to the project summary
+let mobile = null; // the project's app builds (QA Hub leaves `mobile` out when it has none)
 let devOff = null; // why a developer's Claude may not write tests for the project (QA Hub: GitHub not set up for it)
 let repoAnswer = () => ({ none: true }); // what QA Hub says a folder's GitHub repo is (?repoHash=)
 const planned = [];
@@ -67,7 +68,7 @@ const server = http.createServer((req, res) => {
     }
     if (u.pathname === "/api/v1/projects/keepgo") return out(200, { slug: "keepgo", tests: [{ ref: "TEST-00006", title: "Hazardous SDS", stage: "active", file: "a.spec.ts", verified: false, passes: 0 }] });
     if (u.pathname === "/api/v1/projects/freight/knowledge" && req.method === "PUT") { learned.push(JSON.parse(b)); return out(200, { saved: JSON.parse(b).topic }); }
-    if (u.pathname === "/api/v1/projects/freight" && ++projectReads) return out(200, { slug: "freight", name: "Freight portal", repos: ["acme/freight-portal"], ...(devOff ? { developerTests: { ok: false, why: devOff } } : {}),
+    if (u.pathname === "/api/v1/projects/freight" && ++projectReads) return out(200, { slug: "freight", name: "Freight portal", repos: ["acme/freight-portal"], ...(mobile ? { mobile } : {}), ...(devOff ? { developerTests: { ok: false, why: devOff } } : {}),
       environments: [{ name: "Local", url: "http://localhost:3000", kind: "local" }],
       modules: [{ name: "Quotes", path: "/quotes", parent: null, tests: 1 }, { name: "Quote details", path: "/quotes/1", parent: "/quotes", tests: 0 }, { name: "Log in", path: "/login", parent: null, tests: 1 }],
       sets: [{ name: "Release check", description: "Before every release", tests: ["TEST-00004"] }],
@@ -125,6 +126,7 @@ const server = http.createServer((req, res) => {
       { path: "NODE_MODULES/x.js", content: "x" }, { path: "package.json", content: "{}" }, { path: "CLAUDE.md", content: "x" }, { path: "../escape.ts", content: "x" },
       { path: "tests\\win.ts", content: "x" }, { path: "/etc/x.ts", content: "x" }, { path: "tests/nulled.spec.ts", content: null },
       { path: "tests/ok-after-bad.spec.ts", content: "ok\n" }] });
+    if (u.pathname === "/api/v1/projects/freight/runs/start" && req.method === "POST" && JSON.parse(b).tag === "phones") { started.push(JSON.parse(b)); return out(200, { run: { number: 8, tests: 2, environment: "Local", url: "/p/freight/runs/8", phoneRun: 9, alsoRuns: [10, 11], leftOut: "Android 12 on a Pixel 6: no connected computer has it." } }); }
     if (u.pathname === "/api/v1/projects/freight/runs/start" && req.method === "POST") { started.push(JSON.parse(b)); polls = 0; return out(200, { run: { number: 8, tests: 2, environment: "Local", url: "/p/freight/runs/8" } }); }
     if (u.pathname === "/api/v1/projects/freight/runs/8") return out(200, ++polls < 2 ? { run: { number: 8, status: "running", tests: 2, url: "/p/freight/runs/8" } } : failedRun);
     if (u.pathname === "/api/v1/projects/freight/runs/latest") return out(200, latest);
@@ -1843,4 +1845,167 @@ test("every session start switches the plugin's auto-update on in Claude Code's 
   const chat = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-cfg-"));
   await hook("hooks/session-start.mjs", { cwd: app }, { CLAUDE_PLUGIN_OPTION_API_KEY: "qh_good", CLAUDE_PLUGIN_OPTION_SERVER: base, CLAUDE_CONFIG_DIR: chat, QAHUB_CHAT: "1" });
   assert.equal(fs.existsSync(path.join(chat, "settings.json")), false);
+});
+
+// ── Phone tests (1.0.0): a mobile app's tests take { app } and run on QA Hub's phone with the build QA Hub has ──
+
+test("a project with a mobile app: the overview names the build its phone tests run on and marks them [phone]; no build = said, with how to upload one; a web project hears nothing", async () => {
+  const web = { slug: "freight", tests: [{ ref: "TEST-00004", title: "Save a quote", module: "Quotes", file: "tests/quotes.spec.ts" }] };
+  assert.equal(describeMobile(web), "", "a website's project: not a word about phones");
+  assert.doesNotMatch(describeProject({ ...web, name: "Freight", environments: [], modules: [], sets: [], tags: [], folders: [], helpers: [] }), /phone|Mobile app/i);
+
+  const note = { ref: "TEST-00030", title: "Add a note", module: "Notes", tags: [], file: "qahub/notes/notes.spec.ts", steps: ["Add it"], by: "written by Claude (Ana)", phone: true };
+  const app = { ...web, mobile: [{ phone: "android", app: "dev.qahub.notes", version: "1.4.0", file: "notes.apk" }, { phone: "ios", app: "dev.qahub.Notes", version: "1.4.0", file: "Notes.zip" }], tests: [...web.tests, note] };
+  const line = describeMobile(app);
+  assert.match(line, /^Mobile app — phone tests run on this build[^\n]*Android — dev\.qahub\.notes 1\.4\.0 \(notes\.apk\); iPhone — dev\.qahub\.Notes 1\.4\.0 \(Notes\.zip\)/);
+  assert.match(line, /callback takes \{ app \}, never page[^\n]*Phone tests[^\n]*need a new build uploaded/);
+  const all = describeProject({ ...app, name: "Notes", environments: [], modules: [{ name: "Notes", path: "/notes", parent: null, tests: 1 }], sets: [], tags: [], folders: [], helpers: [] });
+  assert.ok(all.includes(line), "the overview carries the line");
+  assert.match(all, /“Add a note” \[phone\]/);
+  assert.doesNotMatch(all, /“Save a quote” \[phone\]/, "only the phone tests are marked");
+
+  // Phone tests and no build: they can't run — Claude says so rather than writing more.
+  const none = describeMobile({ slug: "notes", tests: [note] });
+  assert.match(none, /^Mobile app: no build in QA Hub — the 1 phone test can't run until one is uploaded \(the project's Mobile app page, or qahub app push <file> --project notes\)\. Tell the user\.$/);
+  // A build with only its phone known still reads as a sentence.
+  assert.match(describeMobile({ mobile: [{ phone: "android" }] }), /Android — the app\./);
+  // Eclipse's chat has its own instructions: only where the tests run.
+  process.env.QAHUB_CHAT = "1";
+  try { assert.equal(describeMobile(app), "Mobile app — phone tests run on: Android — dev.qahub.notes 1.4.0 (notes.apk); iPhone — dev.qahub.Notes 1.4.0 (Notes.zip)."); } finally { delete process.env.QAHUB_CHAT; }
+});
+
+test("qahub_project, qahub_status and the session start say the mobile app when the project has one — and nothing when it hasn't", async () => {
+  fs.writeFileSync(path.join(app, "qahub.json"), JSON.stringify({ project: "freight" }));
+  const t = as("qh_good");
+  await t.qahub_link({ project: "freight" });
+  const start = async () => JSON.parse((await hook("hooks/session-start.mjs", { cwd: app }, { CLAUDE_PLUGIN_OPTION_API_KEY: "qh_good", CLAUDE_PLUGIN_OPTION_SERVER: base })).out).hookSpecificOutput.additionalContext;
+  for (const said of [await t.qahub_project({}), await t.qahub_status(), await start()]) assert.doesNotMatch(said, /Mobile app|\[phone\]/);
+  mobile = [{ phone: "ios", app: "dev.qahub.Notes", version: "2.0", file: "Notes.zip" }];
+  moreTests = [{ ref: "TEST-00030", title: "Add a note", module: "Quotes", tags: [], file: "qahub/notes/notes.spec.ts", steps: ["Add it"], by: "written by Claude (Ana)", phone: true }];
+  try {
+    const project = await t.qahub_project({});
+    assert.match(project, /Mobile app — phone tests run on this build[^\n]*iPhone — dev\.qahub\.Notes 2\.0 \(Notes\.zip\)/);
+    assert.match(project, /“Add a note” \[phone\]/);
+    assert.match(await t.qahub_status(), /Mobile app — phone tests run on this build[^\n]*iPhone — dev\.qahub\.Notes 2\.0/);
+    assert.match(await start(), /Mobile app — phone tests run on this build[^\n]*iPhone — dev\.qahub\.Notes 2\.0[^\n]*callback takes \{ app \}/);
+  } finally { mobile = null; moreTests = []; }
+});
+
+test("qahub_run: `device` picks the phone, and what QA Hub started beside the run (the phone half, a run per phone) or couldn't is said", async () => {
+  assert.equal(alsoStarted({ number: 8 }), "", "a browser run: nothing added");
+  assert.equal(alsoStarted(), "");
+  const t = as("qh_good");
+  await t.qahub_link({ project: "freight" });
+  const said = await t.qahub_run({ tag: "phones", wait: false, device: "ios" });
+  assert.deepEqual(started.at(-1), { tag: "phones", headless: true, device: "ios" });
+  assert.match(said, /Run ID #8 started/);
+  assert.match(said, /\nThe phone tests of this pick run on their own, as run ID #9[^\n]*qahub_results \{ run: 9, wait: true \}/);
+  assert.match(said, /\nStarted too, a run for each phone picked: run ID #10, run ID #11/);
+  assert.match(said, /\nNot started — tell the user: Android 12 on a Pixel 6: no connected computer has it\./);
+  // Waited for: the same lines follow the result.
+  const waited = await t.qahub_run({ tag: "phones" });
+  assert.match(waited, /Run ID #8 finished[\s\S]*as run ID #9[\s\S]*Not started — tell the user/);
+  // No device asked for = none sent (QA Hub picks the phone).
+  await t.qahub_run({ tag: "smoke", wait: false });
+  assert.equal("device" in started.at(-1), false);
+  assert.deepEqual(TOOLS.find((x) => x.name === "qahub_run").inputSchema.properties.device.enum, ["android", "ios"]);
+});
+
+test("a phone test's file gets the phone's checklist (once, beside the browser's); which file is one follows QA Hub's rule — the callback takes { app }", async () => {
+  const { checklistFor, hasPhoneTest, CHECKLIST, PHONE_CHECKLIST } = await import("../hooks/test-checklist.mjs");
+  assert.equal(hasPhoneTest(`test("Add a note", async ({ app }) => { await app.text("Save").tap(); });`), true);
+  assert.equal(hasPhoneTest(`test("Add a note", { tag: "@smoke" }, async ({ app }, testInfo) => {});`), true, "details between the title and the callback");
+  assert.equal(hasPhoneTest(`test('Add a note', async function ({ app }) {});`), true);
+  assert.equal(hasPhoneTest(`test("Save a quote", async ({ page }) => { await api.post({ app: "notes" }); });`), false, "an { app } in the body isn't the callback's");
+  assert.equal(hasPhoneTest(`test("Save a quote", async ({ page, qahub }) => { const app = 1; });`), false);
+  assert.equal(hasPhoneTest(""), false);
+
+  const skill = fs.readFileSync(path.join(HERE, "../skills/write-tests/SKILL.md"), "utf8");
+  assert.ok(PHONE_CHECKLIST.length > 500 && PHONE_CHECKLIST.length < 2500, String(PHONE_CHECKLIST.length));
+  assert.ok(skill.includes(PHONE_CHECKLIST.split("\n").slice(1).join("\n")), "the hook's text is the skill's phone checklist");
+  assert.doesNotMatch(PHONE_CHECKLIST, /\n## /, "it ends where the skill's next section starts");
+  assert.ok(!CHECKLIST.includes("### Checklist for a phone test") && CHECKLIST.length < 2500, "the browser's checklist is as it was");
+
+  fs.writeFileSync(path.join(app, "qahub.json"), JSON.stringify({ project: "freight" }));
+  const seen = path.join(os.tmpdir(), `qahub-checklist-phone-${process.pid}-${Date.now()}`);
+  const dir = path.join(app, "qahub/notes");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "notes.spec.ts"), `import { test, expect } from "@playwright/test";\ntest("Add a note", async ({ app }) => { await app.text("Save").tap(); });\n`);
+  fs.writeFileSync(path.join(dir, "web.spec.ts"), `import { test } from "@playwright/test";\ntest("Open notes", async ({ page }) => {});\n`);
+  try {
+    const phone = checklistFor({ cwd: app, tool_input: { file_path: "qahub/notes/notes.spec.ts" } }, seen);
+    assert.equal(phone.hookSpecificOutput.additionalContext, PHONE_CHECKLIST);
+    assert.equal(checklistFor({ cwd: app, tool_input: { file_path: "qahub/notes/notes.spec.ts" } }, seen), null, "once");
+    // The browser's is still handed over for a page test — having shown the phone's doesn't use it up.
+    assert.equal(checklistFor({ cwd: app, tool_input: { file_path: "qahub/notes/web.spec.ts" } }, seen).hookSpecificOutput.additionalContext, CHECKLIST);
+    // A file not on disk yet: what the call wrote is read.
+    fs.rmSync(`${seen}-phone`);
+    assert.equal(checklistFor({ cwd: app, tool_input: { file_path: "qahub/notes/new.spec.ts", content: `test("Delete a note", async ({ app }) => {});` } }, seen).hookSpecificOutput.additionalContext, PHONE_CHECKLIST);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); for (const f of [seen, `${seen}-phone`]) fs.rmSync(f, { force: true }); }
+});
+
+test("a mobile app's code is app code: a changed Swift, Dart, Objective-C file or Android layout sends Claude back for tests like a changed page does", async () => {
+  const { changedSincePush } = await import("../hooks/build-check.mjs");
+  const edit = (f) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: `/app/${f}` } }] } });
+  const files = ["ios/Notes/NoteView.swift", "lib/note_page.dart", "ios/Notes/AppDelegate.m", "ios/Notes/Bridge.mm", "android/app/src/main/res/layout/activity_note.xml", "android/app/src/main/res/layout-land/activity_note.xml", "android/app/src/main/java/com/acme/notes/NoteActivity.kt"];
+  assert.deepEqual(changedSincePush(files.map(edit).join("\n"), "/app"), files);
+  // Not every xml, and nothing that isn't code.
+  assert.deepEqual(changedSincePush(["android/app/src/main/res/values/strings.xml", "android/app/src/main/AndroidManifest.xml", "README.md", "ios/Notes/Info.plist"].map(edit).join("\n"), "/app"), []);
+});
+
+test("an id taken out of a mobile app's screen — accessibilityIdentifier, android:id — sends Claude to the phone tests that look for it", async () => {
+  const { removedWords, usesIn, uiChange } = await import("../hooks/ui-change.mjs");
+  assert.deepEqual(removedWords(`TextField("Title", text: $title).accessibilityIdentifier("title")`, `TextField("Title", text: $title)`), ["title"]);
+  assert.deepEqual(removedWords(`field.accessibilityIdentifier = "note-body"`, `field.isHidden = true`), ["note-body"]);
+  assert.equal(removedWords(`<EditText android:id="@+id/title" android:hint="Title" />`, `<EditText android:id="@+id/heading" android:hint="Title" />`).includes("title"), true, "the id as a phone test writes it: app.id(\"title\")");
+  assert.equal(removedWords(`<Button android:id="@id/save" />`, `<Button />`).includes("save"), true);
+  // The web's ids as before.
+  assert.deepEqual(removedWords(`<input data-testid="quote-total" />`, `<input />`), ["quote-total"]);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-phone-ui-"));
+  try {
+    fs.writeFileSync(path.join(root, "qahub.json"), JSON.stringify({ project: "freight" }));
+    fs.mkdirSync(path.join(root, "qahub/notes"), { recursive: true });
+    fs.mkdirSync(path.join(root, "ios/Notes"), { recursive: true });
+    fs.writeFileSync(path.join(root, "qahub/notes/notes.spec.ts"), `test("Add a note", async ({ app }) => {\n  await app.id("note-title").type("Milk");\n});\n`);
+    fs.writeFileSync(path.join(root, "ios/Notes/NoteView.swift"), `TextField("Title", text: $title)\n`);
+    assert.deepEqual(usesIn(root, ["note-title"]).map((h) => h.at), ["qahub/notes/notes.spec.ts:2"]);
+    const said = uiChange({ cwd: root, tool_name: "Edit", tool_input: { file_path: "ios/Notes/NoteView.swift", old_string: `TextField("Title", text: $title).accessibilityIdentifier("note-title")`, new_string: `TextField("Title", text: $title)` } }, path.join(root, "state.json"));
+    assert.match(said.hookSpecificOutput.additionalContext, /took these words out of ios\/Notes\/NoteView\.swift[\s\S]*“note-title”: qahub\/notes\/notes\.spec\.ts:2/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("1.0.0: the manifest and the server say the same version, and it is newer than every 0.x — an install on 0.12.4 is told to update, never the other way", async () => {
+  const { VERSION } = await import("../server/qahub.mjs");
+  const manifest = JSON.parse(fs.readFileSync(path.join(HERE, "../.claude-plugin/plugin.json"), "utf8"));
+  assert.equal(VERSION, "1.0.0");
+  assert.equal(manifest.version, VERSION, "one version, both places — the manifest is what Claude Code installs by");
+  assert.equal(newer("1.0.0", "0.12.4"), true);
+  assert.equal(newer("1.0.0", "0.99.99"), true, "compared as numbers, part by part — never as text");
+  assert.equal(newer("0.12.4", "1.0.0"), false);
+  assert.equal(newer("1.0.0", "1.0.0"), false);
+  assert.match(updateNote("1.0.0", "0.12.4"), /0\.12\.4 → 1\.0\.0/);
+  assert.equal(updateNote("0.12.4", "1.0.0"), "");
+});
+
+test("the write-tests skill teaches phone tests in a section of its own — and the tools say where a phone test differs", async () => {
+  const skill = fs.readFileSync(path.join(HERE, "../skills/write-tests/SKILL.md"), "utf8");
+  const section = skill.split("## Phone tests (a mobile app — beta)\n")[1]?.split("\n## ")[0] ?? "";
+  assert.ok(section.length > 2000, "the section is there");
+  // What decides a phone test, and the fixture's real names (packages/cli/bin/app-fixture.cjs) — nothing else is taught.
+  assert.match(section, /async \(\{ app \}\) =>/);
+  for (const name of ["app.text(", "app.label(", "app.id(", ".tap()", ".longPress()", ".type(", "app.restart()", "app.back()", "app.swipe(", "app.account(", "toBeVisible", "toBeHidden", "toHaveText", "toContainText", "toHaveCount"]) assert.ok(section.includes(name), name);
+  for (const never of ["app.role(", "getByRole", "page.goto", "XCUIElement", "UiSelector"]) assert.ok(!section.includes(never), never);
+  // No build = said before a test is written; what isn't proven is called so.
+  assert.match(section, /No \*\*Mobile app\*\* line, and this folder is a mobile app[^\n]*Tell the user first, and write none without saying so: upload a build/);
+  assert.match(section, /qahub app push/);
+  assert.match(section, /Not yet:[^\n]*React Native[^\n]*Flutter[^\n]*Compose/);
+  assert.match(section, /### Checklist for a phone test\n/);
+  // The web flow still starts the skill, and still ends with its own checklist.
+  assert.ok(skill.indexOf("## Phone tests") < skill.indexOf("## Checklist for every test file"));
+  const d = (n) => TOOLS.find((x) => x.name === n).description;
+  assert.match(d("qahub_push"), /takes \{ app \} is a phone test/);
+  assert.match(d("qahub_run"), /phone test on QA Hub's phone/);
+  assert.match(d("qahub_look"), /Web pages only/);
+  assert.match(d("qahub_project"), /\[phone\]/);
 });

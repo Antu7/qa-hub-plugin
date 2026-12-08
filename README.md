@@ -1,7 +1,7 @@
 # QA Hub for Claude Code
 
-Claude writes Playwright tests while it builds your app and sends them to your company's QA Hub,
-where anyone can run them, see results and get reports. **It needs a QA Hub API key** — without
+Claude writes Playwright tests while it builds your app — a website, its API, or a mobile app (Android, iPhone) —
+and sends them to your company's QA Hub, where anyone can run them, see results and get reports. **It needs a QA Hub API key** — without
 a valid key and an active plan, the plugin does nothing.
 
 ## Install
@@ -50,13 +50,13 @@ redirect, and never over plain `http` except to this computer or the office netw
 - `qahub_gaps` — what to test next: untested areas, failing tests
 - `qahub_design` — one module's behaviours (what a user can do there) with how far each is proven, and QA Hub's guide for testing each kind
 - `qahub_plan` — test cases in plain words (steps with expected results, type, priority, preconditions, what they cover) before any code; reviewed by a person when the project asks for it
-- `qahub_project` — the project's structure: the module tree (with addresses), hand-picked sets, every test (in a big project its title; a module's tests in full with `module`), spec folders and shared helpers
+- `qahub_project` — the project's structure: the module tree (with addresses), hand-picked sets, every test (in a big project its title; a module's tests in full with `module`), spec folders and shared helpers, and the mobile app's build when it has one (phone tests are marked `[phone]`)
 - `qahub_find` — what already tests a behaviour (anyone's tests); SAME = QA Hub would refuse a new one as a duplicate
 - `qahub_code` — the app's code from the project's linked GitHub, read-only, for a QA without a checkout
 - `qahub_knowledge` / `qahub_learn` — what a Claude learned about the app's code, shared with the team (marked out of date when GitHub shows those files changed)
 - `qahub_pull` — QA Hub's latest test files into this folder (adds what's missing; replaces a differing file only when asked)
 - `qahub_push` — send test files and the tests in them (only files inside this app's folder; `.env`, keys and anything under `.git` / `node_modules` are never sent). The reply lists each test's ref.
-- `qahub_run` — run tests on the person's own connected computer (signed in, real browser) and wait for the result: each failure's test, step, error, and whether the app broke or the page changed. By refs, a tag, a module, a set, or all.
+- `qahub_run` — run tests on the person's own connected computer (signed in, real browser) and wait for the result: each failure's test, step, error, and whether the app broke or the page changed. By refs, a tag, a module, a set, or all. A phone test runs on QA Hub's phone on that computer, as a run of its own (`device` picks Android or iPhone when the project has a build for both).
 - `qahub_results` — a run's result (the latest, or by number)
 - `qahub_look` — open a page of the app on the person's computer and read what is really there (each control's role and name, a picture) before writing a test for it
 - `qahub_helpers` — the project's shared helper functions, so one is imported instead of written twice
@@ -71,6 +71,25 @@ redirect, and never over plain `http` except to this computer or the office netw
 Before `git push`, if the app's latest QA Hub run has failing tests, Claude Code asks you first. Quiet when everything passed, and when QA Hub can't be reached.
 
 **How QA Hub runs Claude's tests:** the person's computer (`qahub connect`, 0.9.21+) runs the stored Playwright files with Playwright's own test runner — signed in once with the project's test account, the environment's address as `baseURL`, each `test.step` shown live, a failed test's screenshot, video and trace kept. So a test uses `page.goto("/path")`, imports only `@playwright/test` and its own pushed files, and is pushed with its exact `test("…")` title.
+
+**Phone tests (1.0.0, beta):** in a project with a mobile app, Claude writes phone tests the way it writes browser tests — the same files, the same push and the same rules. A test whose callback takes `{ app }` is a phone test; QA Hub reads that from its code:
+
+```ts
+import { test, expect } from "@playwright/test";
+
+test("Add a note", async ({ app }) => {
+  const title = `QA note ${Date.now().toString(36)}`;
+  await app.id("title").type(title);
+  await app.text("Save").tap();
+  await app.restart();                              // closed and opened again: the phone's reload
+  await expect(app.text(title)).toBeVisible();
+});
+```
+
+- **Names come from the app's code**: `app.text("Save")` is the words on it, `app.label("Delete Milk")` its name for screen readers (`android:contentDescription`, `accessibilityLabel`), `app.id("title")` its id (`android:id`, `accessibilityIdentifier`). Proven so far with an Android app made of views and a SwiftUI app; React Native, Flutter and Jetpack Compose are not proven yet.
+- **It needs a build in QA Hub**: upload it on the project's Mobile app page, or `qahub app push <file> --project <project>` — an Android `.apk`, or an iPhone **simulator** build (the `.app` folder, zipped; an `.ipa` is refused). `qahub_project` shows the build each phone's tests run on. The phone runs that build, never the folder's code: after changing the app, upload a new one.
+- **Where it runs**: on QA Hub's own phone on the person's computer (an Android emulator, or an iPhone simulator on a Mac with Xcode), once they turned on QA Hub → Settings → Connect Hydra → Mobile app testing (Hydra 1.26.0 or newer). A phone run is its own run; a pick of browser and phone tests is two runs.
+- **The same proof is asked**: a create or edit test reads its typed values back after `app.restart()`, a delete checks the item is gone after it, a validation test checks the message and that nothing was saved.
 
 Skills: `/qahub:write-tests`, `/qahub:connect`.
 

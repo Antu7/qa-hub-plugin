@@ -130,7 +130,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_project",
-    description: "The project's structure in QA Hub — read it before writing tests: the module tree (each module's address and how many tests it has), the hand-picked sets, every test on one line (ref, title, module, tags, file, what it protects — in a big project: ref and title), the tags in use, the spec folders and the shared helper files. With module: that module's tests in full — file, what each protects, steps, test data, whether each counts yet. Put each new test in the module for the part of the app it covers; reuse the helpers; don't write a test that already exists.",
+    description: "The project's structure in QA Hub — read it before writing tests: the module tree (each module's address and how many tests it has), the hand-picked sets, every test on one line (ref, title, module, tags, file, what it protects — in a big project: ref and title), the tags in use, the spec folders and the shared helper files, and the mobile app's build when it has one (its tests are phone tests, marked [phone]). With module: that module's tests in full — file, what each protects, steps, test data, whether each counts yet. Put each new test in the module for the part of the app it covers; reuse the helpers; don't write a test that already exists.",
     inputSchema: { type: "object", properties: { module: { type: "string", description: "A module's name or address: its tests with their steps and test data" }, project: { type: "string", description: "Leave out to use the linked project" } }, additionalProperties: false },
     _meta: { "anthropic/maxResultSizeChars": 200_000 }, // one module in full is read whole, never from a file in pieces (Claude Code's default: 50,000)
   },
@@ -252,7 +252,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_push",
-    description: "Save Playwright test files and their tests in QA Hub, all or nothing. Files are read by path (this app's folder only): tests, helpers, and any file a test uploads (up to 10 MB, kept next to the test). Each test: its file, a plain title, what it protects, its module, tags, and its steps.",
+    description: "Save Playwright test files and their tests in QA Hub, all or nothing — browser, API and phone tests alike (one whose callback takes { app } is a phone test: QA Hub reads that from its code). Files are read by path (this app's folder only): tests, helpers, and any file a test uploads (up to 10 MB, kept next to the test). Each test: its file, a plain title, what it protects, its module, tags, and its steps.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -308,7 +308,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_run",
-    description: "Run tests in QA Hub — on the person's own connected computer, signed in to the app, in a real browser — and wait for the result: which tests failed, at which step, the error, and whether the app broke or the test no longer matches. Push first; a run uses what QA Hub has. Pick tests by refs, a tag, a module or a set (one of them), or leave all out for every test.",
+    description: "Run tests in QA Hub — on the person's own connected computer, signed in to the app, in a real browser; a phone test on QA Hub's phone there (an Android emulator or an iPhone simulator, with the app build QA Hub has), as a run of its own — and wait for the result: which tests failed, at which step, the error, and whether the app broke or the test no longer matches. Push first; a run uses what QA Hub has. Pick tests by refs, a tag, a module or a set (one of them), or leave all out for every test.",
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -319,6 +319,7 @@ export const TOOLS = [
         set: { type: "string", description: "A saved set, by its name" },
         environment: { type: "string", description: "Which environment (qahub_status lists them); leave out for the project's default place" },
         browser: { type: "string", enum: ["chrome", "firefox", "webkit", "edge"] },
+        device: { type: "string", enum: ["android", "ios"], description: "Phone tests only, when the project has an app build for both phones: which one runs them (default: Android)" },
         show: { type: "boolean", description: "true opens a visible browser window on the person's computer (default: runs in the background)" },
         repeat: { type: "integer", minimum: 1, maximum: 10, description: "Run each test this many times in a row. A test with dynamic data (data linked to variables) gets NEW values on every try — repeat 5 tries 5 different inputs, and a failure shows the values that broke it (a bug that depends on the data, not a flaky test). Without dynamic data, 5 checks whether a test is flaky (\"Failed 2 of 5 times\")" },
         parallel: { type: "integer", minimum: 1, maximum: 8, description: "How many tests run at once, each in its own tab (default 8: as many as the computer fits, as the Run button). A test with needs still waits for that test; tests on a one-at-a-time account take turns. 1 only for tests that change the same data and can't run side by side" },
@@ -363,7 +364,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_look",
-    description: "Before writing a test for a page: open it in the app — on the person's computer, signed in, at the project's address — and read what is really there: every control with its role and name (exactly what getByRole/getByLabel need), where it landed (a sign-in page means the session didn't hold), the app's own errors, and a picture. Opened and read, never clicked. Use it for every page a test touches, with or without the app's code.",
+    description: "Before writing a test for a page: open it in the app — on the person's computer, signed in, at the project's address — and read what is really there: every control with its role and name (exactly what getByRole/getByLabel need), where it landed (a sign-in page means the session didn't hold), the app's own errors, and a picture. Opened and read, never clicked. Use it for every page a test touches, with or without the app's code. Web pages only: a phone test's names come from the mobile app's code.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["path"],
       properties: {
@@ -397,6 +398,19 @@ export function whereItFailed(ctx, values) {
   const v = values && Object.entries(values);
   if (v?.length) out.push(`Values it used: ${v.slice(0, 8).map(([k, x]) => `${k} = “${x}”`).join(", ")}`);
   return out.length ? `\n  ${out.join("\n  ")}` : "";
+}
+
+/**
+ * What a run start did besides the run it names: phone tests never share a run with browser tests (a mixed pick is two
+ * runs), several phones are a run each, and a half that couldn't start is said — never left unsaid. "" when there's nothing.
+ */
+export function alsoStarted(run = {}) {
+  const read = (n) => `qahub_results { run: ${n}, wait: true }`;
+  return [
+    Number.isInteger(run.phoneRun) ? `The phone tests of this pick run on their own, as run ID #${run.phoneRun} (a phone run is its own run) — read it too: ${read(run.phoneRun)}.` : "",
+    Array.isArray(run.alsoRuns) && run.alsoRuns.length ? `Started too, a run for each phone picked: ${run.alsoRuns.map((n) => `run ID #${n}`).join(", ")} — read each: ${read(run.alsoRuns[0])}.` : "",
+    run.leftOut ? `Not started — tell the user: ${said(run.leftOut, 600)}` : "",
+  ].filter(Boolean).map((l) => `\n${l}`).join("");
 }
 
 export function describeRun(run, origin) {
@@ -445,8 +459,8 @@ export function describeProject(s, module) {
     for (const t of ts) {
       if (shown >= MAX || chars > SLIM_CHARS) { cut = true; break; }
       shown++;
-      if (slim) { list.push(`  ${t.ref} “${t.title}”${t.file ? "" : t.stage === "planned" ? " (planned, waiting for review)" : " (planned, approved — no code yet)"}`); chars += list.at(-1).length; continue; }
-      list.push(`  ${t.ref} “${t.title}” (${t.file ?? (t.stage === "planned" ? "planned, waiting for review" : "planned, approved — no code yet")})${t.type ? ` [${t.type}${t.priority === "high" ? ", high" : ""}${t.depth ? `, ${t.depth}` : ""}]` : ""}${t.tags?.length ? ` ${t.tags.map((x) => `@${x}`).join(" ")}` : ""}${t.needs?.length ? ` — needs ${t.needs.join(", ")}` : ""}${t.runAs ? ` — as ${t.runAs}` : ""}${t.signsInAs?.length ? ` (switches to ${t.signsInAs.join(", ")})` : ""}${t.description ? ` — ${t.description}` : ""}${t.by ? ` — ${t.by}` : ""}${t.waitingFor ? ` — waiting for ${t.waitingFor}: no place runs it yet, QAs don't see it` : ""}`);
+      if (slim) { list.push(`  ${t.ref} “${t.title}”${t.phone ? " [phone]" : ""}${t.file ? "" : t.stage === "planned" ? " (planned, waiting for review)" : " (planned, approved — no code yet)"}`); chars += list.at(-1).length; continue; }
+      list.push(`  ${t.ref} “${t.title}”${t.phone ? " [phone]" : ""} (${t.file ?? (t.stage === "planned" ? "planned, waiting for review" : "planned, approved — no code yet")})${t.type ? ` [${t.type}${t.priority === "high" ? ", high" : ""}${t.depth ? `, ${t.depth}` : ""}]` : ""}${t.tags?.length ? ` ${t.tags.map((x) => `@${x}`).join(" ")}` : ""}${t.needs?.length ? ` — needs ${t.needs.join(", ")}` : ""}${t.runAs ? ` — as ${t.runAs}` : ""}${t.signsInAs?.length ? ` (switches to ${t.signsInAs.join(", ")})` : ""}${t.description ? ` — ${t.description}` : ""}${t.by ? ` — ${t.by}` : ""}${t.waitingFor ? ` — waiting for ${t.waitingFor}: no place runs it yet, QAs don't see it` : ""}`);
       if (!want) continue; // steps and data: one module at a time
       if (t.steps?.length) list.push(`    ${t.steps.slice(0, 12).join(" → ")}`);
       // Its test data (QAHUB_DATA) as QA Hub holds it: a person may have changed a value, or made it vary each run.
@@ -474,11 +488,27 @@ export function describeProject(s, module) {
     `Spec folders: ${some(s.folders, 40) || "none yet"}. Shared helpers: ${some(s.helpers, 40) || "none yet"}.`,
     ...(s.helperIndex ? [describeHelperIndex(s.helperIndex)] : []),
     `Environments: ${s.environments.map((e) => `${e.name} (${e.url})`).join(", ") || "none"}.`,
+    ...[describeMobile(s)].filter(Boolean),
     describeAccounts(s),
     describeVariables(s),
     brief ? `Tests: ${s.tests.length} in all — your message lists the page's module's; qahub_project { module } lists another module's, qahub_find looks up whether one exists.`
       : `Tests (${s.tests.length}):\n${list.join("\n") || "none yet"}`,
   ].join("\n\n");
+}
+
+/**
+ * The project's mobile app, as QA Hub has it (`mobile`: the build each phone's tests run on — absent when it has none):
+ * one line, or "" for a project with no app build and no phone tests. Shared by qahub_project, qahub_status and the session start.
+ */
+const PHONE = { android: "Android", ios: "iPhone" };
+export function describeMobile(s) {
+  const builds = (s?.mobile ?? []).map((m) => `${PHONE[m.phone] ?? said(m.phone, 20)} — ${said(m.app, 80) || "the app"}${m.version ? ` ${said(m.version, 40)}` : ""}${m.file ? ` (${said(m.file, 80)})` : ""}`);
+  const how = "a phone test's callback takes { app }, never page (the qahub:write-tests skill, “Phone tests”)";
+  // Eclipse's chat re-reads this at every step and has its own phone instructions: the builds only.
+  if (builds.length && process.env.QAHUB_CHAT) return `Mobile app — phone tests run on: ${builds.join("; ")}.`;
+  if (builds.length) return `Mobile app — phone tests run on this build, on QA Hub's phone on a computer that has Mobile app testing turned on: ${builds.join("; ")}. Tests for the app are phone tests: ${how}. After the app's code changes they need a new build uploaded.`;
+  const phone = (s?.tests ?? []).filter((t) => t.phone).length;
+  return phone ? `Mobile app: no build in QA Hub — the ${phone} phone test${phone === 1 ? "" : "s"} can't run until one is uploaded (the project's Mobile app page, or qahub app push <file> --project ${s.slug ?? "<project>"}). Tell the user.` : "";
 }
 
 /** A list as Claude reads it, never endless: the first `max`, then how many more. */
@@ -598,7 +628,7 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
   };
   // Wait for a run to finish, asking every few seconds; past the limit, say how to ask again.
   // A blip (QA Hub slow or briefly down) is asked again, a few times; a run that was started is never lost track of.
-  const follow = async (p, number, wait) => {
+  const follow = async (p, number, wait, note = "") => {
     const end = Date.now() + waitMs;
     for (let misses = 0; ;) {
       let run;
@@ -609,7 +639,7 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
         continue;
       }
       if (run.status !== "running" || !wait || Date.now() > end) {
-        const text = describeRun(run, qa.origin());
+        const text = describeRun(run, qa.origin()) + note;
         // Each failure's screenshot as an image Claude sees — what the person would see on the run page.
         const shots = (run.failures ?? []).filter((f) => f.screenshot);
         if (!shots.length) return text;
@@ -635,6 +665,7 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
         `Projects: ${projects.map((p) => `${p.slug} (${p.name})`).join(", ") || "none yet — create one in QA Hub"}.`,
         linked ? `This folder ${linkedProject(root()) ? "is linked to" : "is GitHub's repo of"}: ${linked}.` : "This folder isn't linked to a project yet (qahub_link).",
         ...(summary ? [`Environments: ${summary.environments.map((e) => `${e.name} (${e.url})`).join(", ") || "none"}. Tests in QA Hub: ${summary.tests.filter((t) => !t.waitingFor).length}.`] : []),
+        ...(summary ? [describeMobile(summary)].filter(Boolean) : []),
       ].join("\n");
     },
     async qahub_project({ project, module } = {}) {
@@ -872,13 +903,13 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       if (b.notDesigned.length) lines.push(`Not designed yet: ${b.notDesigned.join(", ")} — qahub_design them and propose their behaviours.`);
       return [...lines, capped(g)].join("\n");
     },
-    async qahub_run({ project, tests, tag, module, set, environment, browser, show = false, wait = true, repeat, parallel, where } = {}) {
+    async qahub_run({ project, tests, tag, module, set, environment, browser, device, show = false, wait = true, repeat, parallel, where } = {}) {
       await qa.whoami();
       const p = projectOf(project);
       // An empty list is a mistake, never "everything": that would run the whole project on their computer.
       if (Array.isArray(tests) && !tests.length) throw new QaHubError("No tests named (tests is empty), so nothing was run. Name the refs (qahub_push returns them), or pick a tag, module or set.");
       if ([tests?.length ? tests : null, tag, module, set].filter(Boolean).length > 1) throw new QaHubError("Pick tests by one of: tests, tag, module or set.");
-      const body = { ...(tests?.length ? { tests } : {}), ...(tag ? { tag } : {}), ...(module ? { module } : {}), ...(set ? { set } : {}), ...(environment ? { environment } : {}), ...(browser ? { browser } : {}), headless: where === "server" || !show, ...(repeat > 1 ? { repeat } : {}), ...(parallel ? { parallel } : {}), ...(where === "server" ? { where } : {}) };
+      const body = { ...(tests?.length ? { tests } : {}), ...(tag ? { tag } : {}), ...(module ? { module } : {}), ...(set ? { set } : {}), ...(environment ? { environment } : {}), ...(browser ? { browser } : {}), ...(device ? { device } : {}), headless: where === "server" || !show, ...(repeat > 1 ? { repeat } : {}), ...(parallel ? { parallel } : {}), ...(where === "server" ? { where } : {}) };
       // One key per call: the client's own retry after a blip sends it again, so QA Hub answers with the run this call started.
       const { run } = await qa.call("POST", `/api/v1/projects/${p}/runs/start`, body, { headers: { "Idempotency-Key": randomUUID() } }).catch((e) => {
         // Not connected (or an old qahub): what the person does about it, in one line Claude can relay.
@@ -889,8 +920,9 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       const said0 = run.alreadyStarted ? `Run ID #${run.number} was already started a moment ago (the same tests) — following it instead of starting another`
         : `Run ID #${run.number} started: ${run.tests} test${run.tests === 1 ? "" : "s"} on ${run.environment}`;
       const said = run.trial ? `${said0} (a try — these tests haven't passed yet, so it stays out of Results until it passes)` : said0;
-      if (!wait) return `${said} — ${qa.origin()}${run.url}\nRead it with qahub_results { run: ${run.number}, wait: true }.`;
-      return follow(p, run.number, true);
+      const also = alsoStarted(run);
+      if (!wait) return `${said} — ${qa.origin()}${run.url}\nRead it with qahub_results { run: ${run.number}, wait: true }.${also}`;
+      return follow(p, run.number, true, also);
     },
     async qahub_results({ project, run, wait = false } = {}) {
       await qa.whoami();

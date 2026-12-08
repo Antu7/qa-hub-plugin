@@ -12,7 +12,8 @@ import { gitBranch } from "../server/qahub.mjs";
 import { isTestFile } from "./test-checklist.mjs";
 
 // App code a user can see the effect of. Not tests, docs, config, lock files, styles alone or generated output.
-const CODE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte|astro|html?|php|py|rb|go|java|kt|cs|erb|twig|blade\.php)$/i;
+// A mobile app's too (swift, dart, Objective-C; an Android screen's layout) — its tests are phone tests.
+const CODE = /\.(tsx?|jsx?|mjs|cjs|vue|svelte|astro|html?|php|py|rb|go|java|kt|cs|erb|twig|blade\.php|swift|dart|mm?)$|(^|\/)res\/layout[^/]*\/[^/]+\.xml$/i;
 const NOT_APP = /(^|\/)(tests?|e2e|__tests__|__mocks__|spec|specs|cypress|playwright|qahub|docs?|scripts|migrations|node_modules|dist|build|\.next|coverage)\//i;
 const CONFIG = /(^|\/)[^/]*\.config\.[cm]?[jt]s$|(^|\/)\.[^/]+$/i;
 
