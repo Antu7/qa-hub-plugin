@@ -324,8 +324,10 @@ test("a key revoked mid-session stops working within a minute (re-checked, not t
 
 test("speaks MCP over stdio: initialize, list the tools, call one", async () => {
   const child = spawn(process.execPath, [path.join(HERE, "../server/index.mjs")], { cwd: app, env: { ...process.env, QAHUB_KEY: "qh_good", QAHUB_SERVER: base } });
+  // Whole lines only: a reply longer than one pipe chunk (tools/list passed 8 KB) arrives in pieces.
   const lines = [];
-  child.stdout.on("data", (d) => lines.push(...String(d).split("\n").filter(Boolean)));
+  let part = "";
+  child.stdout.on("data", (d) => { const all = (part + d).split("\n"); part = all.pop(); lines.push(...all.filter(Boolean)); });
   const ask = (msg) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
   const answer = async (id) => { for (let i = 0; i < 100; i++) { const l = lines.map((x) => JSON.parse(x)).find((x) => x.id === id); if (l) return l; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`no answer ${id}`); };
   try {
@@ -929,6 +931,38 @@ test("a run names the tests that didn't run and why — not just a count", () =>
   const text = describeRun({ number: 9, status: "finished", verdict: "fail", passed: 1, failed: 0, skipped: 2, url: "/p/x/runs/9", failures: [],
     notRun: [{ ref: "TEST-00004", title: "Delete the order", reason: "Skipped — TEST-00003 failed first" }, { ref: "TEST-00005", title: "Print the order", reason: null }] }, "https://qa.test");
   assert.match(text, /Didn't run: TEST-00004 “Delete the order” \(Skipped — TEST-00003 failed first\); TEST-00005 “Print the order”/);
+});
+
+// 2026-12-15 (ehs run ID #1080): "3 passed, 0 failed, 8 skipped" — all 8 were the test account failing to sign in; a broken
+// account made the run read clean.
+test("a run whose test account couldn't sign in says so — never as skipped tests", () => {
+  const why = "Couldn't sign in as default on Staging — “That email and password did not match.”";
+  const text = describeRun({ number: 1080, status: "finished", verdict: "fail", passed: 3, failed: 0, skipped: 9, signInBlocked: 8, url: "/p/ehs/runs/1080", failures: [],
+    notRun: [...Array.from({ length: 8 }, (_, i) => ({ ref: `TEST-0000${i + 1}`, title: `T${i}`, reason: why })), { ref: "TEST-00010", title: "Delete it", reason: "Skipped — TEST-00009 failed first" }] }, "https://qa.test");
+  assert.match(text, /^Run ID #1080 finished: 3 passed, 0 failed, 8 couldn't sign in, 1 skipped/);
+  assert.match(text, /The test account couldn't sign in, so 8 tests didn't run — nothing was tested for them\. Tell the user: .*Settings → Test accounts/);
+  assert.doesNotMatch(text, /8 skipped|all passed/);
+});
+
+// 2026-12-15 (an EHS developer): every prompt re-sent all 65 approved plans without code, also after they paused QA Hub
+// work. A message says only what was decided during the session; reminders can be turned off per project or session.
+test("plan decisions are said only when made during the session; reminders can be turned off", async () => {
+  const { toSay } = await import("../hooks/review-check.mjs");
+  const { remindersOff } = await import("../server/index.mjs");
+  const st = (approved) => ({ tests: new Map(approved.map((ref) => [ref, { ref, title: `Plan ${ref}`, stage: "approved", file: null }])), changes: new Map() });
+  const first = toSay(st(["TEST-00001", "TEST-00002"]), {});
+  assert.deepEqual(first.lines, [], "the session's first message: the session start already said them");
+  assert.deepEqual(toSay(st(["TEST-00001", "TEST-00002"]), first.seen).lines, [], "nothing new: nothing said");
+  const later = toSay(st(["TEST-00001", "TEST-00002", "TEST-00003"]), first.seen);
+  assert.deepEqual(later.lines, ["Approved in QA Hub, no code yet — write, push and run them now: TEST-00003 “Plan TEST-00003”."]);
+  assert.deepEqual(toSay(st(["TEST-00001", "TEST-00002", "TEST-00003"]), later.seen).lines, []);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qahub-mute-"));
+  fs.writeFileSync(path.join(dir, "qahub.json"), JSON.stringify({ project: "ehs" }));
+  assert.equal(remindersOff(dir, {}), false);
+  assert.equal(remindersOff(dir, { QAHUB_REMINDERS: "off" }), true);
+  fs.writeFileSync(path.join(dir, "qahub.json"), JSON.stringify({ project: "ehs", reminders: false }));
+  assert.equal(remindersOff(dir, {}), true);
 });
 
 test("qahub_look: Claude reads a page before writing a test for it — its controls by role and name, the app's errors, and a picture", async () => {
@@ -1978,7 +2012,7 @@ test("an id taken out of a mobile app's screen — accessibilityIdentifier, andr
 test("1.0.0: the manifest and the server say the same version, and it is newer than every 0.x — an install on 0.12.4 is told to update, never the other way", async () => {
   const { VERSION } = await import("../server/qahub.mjs");
   const manifest = JSON.parse(fs.readFileSync(path.join(HERE, "../.claude-plugin/plugin.json"), "utf8"));
-  assert.equal(VERSION, "1.0.0");
+  assert.equal(VERSION, "1.1.0");
   assert.equal(manifest.version, VERSION, "one version, both places — the manifest is what Claude Code installs by");
   assert.equal(newer("1.0.0", "0.12.4"), true);
   assert.equal(newer("1.0.0", "0.99.99"), true, "compared as numbers, part by part — never as text");

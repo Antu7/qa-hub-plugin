@@ -3,7 +3,7 @@
 // What it finds becomes context for Claude — so a bad key is said once, plainly, before any work.
 // Never prints the key. Never blocks the session: each call to QA Hub gets 3 s, so QA Hub being slow or
 // down costs a few seconds at most. In a folder that isn't linked to QA Hub it says one short line.
-import { appRoot, describeMobile, gitRepos, linkedProject, rememberProject } from "../server/index.mjs";
+import { appRoot, describeMobile, gitRepos, linkedProject, rememberProject, remindersOff } from "../server/index.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -90,10 +90,13 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       // Plans a person approved that nobody wrote yet (the session that planned them ended while they waited for review):
       // whichever developer's Claude or agent opens this project next writes them.
       const approved = (s?.tests ?? []).filter((t) => t.stage === "approved");
-      if (approved.length) text += ` APPROVED PLANS WAITING FOR CODE: a person approved ${approved.length === 1 ? "a test plan" : `${approved.length} test plans`} in QA Hub that ${approved.length === 1 ? "has" : "have"} no code yet: ${approved.slice(0, 8).map((t) => `${t.ref} “${said(t.title)}” (${said(t.module)}${t.by ? `, ${said(t.by)}` : ""})`).join("; ")}${approved.length > 8 ? `; and ${approved.length - 8} more` : ""}. Write them in this session with the qahub:write-tests skill (look, write, push, run) once the person's own request is done — say so in one line first.`;
-      // Someone pressed "Ask Claude to fix it": Claude brings it up itself, and asks before touching code.
       const fixes = f?.fixes ?? [];
-      if (fixes.length) text += ` FIX REQUESTS: a person asked you in QA Hub to fix ${fixes.length === 1 ? "a failing test" : `${fixes.length} failing tests`}: ${fixes.slice(0, 5).map((x) => `${x.ref} “${said(x.title)}” (run ID #${x.run}${x.stepTitle ? `, at “${said(x.stepTitle)}”` : ""}: ${said(x.plain, 300)})`).join("; ")}. Before other work, ask the user once, in plain words, e.g. "You asked me to fix “${said(fixes[0].title)}” from run ID #${fixes[0].run} — shall I fix it now?" Don't change code before they say yes. On yes: qahub_fixes (it has the screenshots), find the cause, fix it, qahub_fix_note in plain words, then qahub_run the test.`;
+      const off = remindersOff(root);
+      if (off && approved.length + fixes.length) text += ` Reminders are off here (qahub.json "reminders": false, or QAHUB_REMINDERS=off): ${approved.length} approved plan${approved.length === 1 ? "" : "s"} and ${fixes.length} fix request${fixes.length === 1 ? "" : "s"} wait in QA Hub — don't bring them up unless the user asks.`;
+      else if (approved.length) text += ` APPROVED PLANS WAITING FOR CODE: a person approved ${approved.length === 1 ? "a test plan" : `${approved.length} test plans`} in QA Hub that ${approved.length === 1 ? "has" : "have"} no code yet: ${approved.slice(0, 8).map((t) => `${t.ref} “${said(t.title)}” (${said(t.module)}${t.by ? `, ${said(t.by)}` : ""})`).join("; ")}${approved.length > 8 ? `; and ${approved.length - 8} more` : ""}. Write them in this session with the qahub:write-tests skill (look, write, push, run) once the person's own request is done — say so in one line first.`;
+      // Someone pressed "Ask Claude to fix it": Claude brings it up itself, and asks before touching code.
+      if (fixes.length && !off) text += ` FIX REQUESTS: a person asked you in QA Hub to fix ${fixes.length === 1 ? "a failing test" : `${fixes.length} failing tests`}: ${fixes.slice(0, 5).map((x) => `${x.ref} “${said(x.title)}” (run ID #${x.run}${x.stepTitle ? `, at “${said(x.stepTitle)}”` : ""}: ${said(x.plain, 300)})`).join("; ")}. Before other work, ask the user once, in plain words, e.g. "You asked me to fix “${said(fixes[0].title)}” from run ID #${fixes[0].run} — shall I fix it now?" Don't change code before they say yes. On yes: qahub_fixes (it has the screenshots), find the cause, fix it, qahub_fix_note in plain words, then qahub_run the test.`;
+      if (!off && approved.length + fixes.length) text += ` (If the user wants these reminders off: "reminders": false in this folder's qahub.json mutes them for the project, or QAHUB_REMINDERS=off when starting Claude Code for a session.)`;
     }
   } catch (e) {
     // An address on this computer that nothing answers: almost always a setting left from a local QA Hub (older

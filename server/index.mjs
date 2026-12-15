@@ -70,6 +70,15 @@ export function linkedProject(root) {
   try { const p = JSON.parse(fs.readFileSync(path.join(root, LINK_FILE), "utf8")).project; return SLUG.test(p) ? p : null; } catch { return null; }
 }
 /**
+ * QA Hub's reminders (approved plans waiting for code, fix requests) are off here: the project's qahub.json says
+ * "reminders": false (the whole team), or this session was started with QAHUB_REMINDERS=off. The session start then says
+ * only how many wait, and nothing is said per message (2026-12-15: a developer who paused QA Hub work had no way to mute it).
+ */
+export function remindersOff(root, env = process.env) {
+  if (/^(0|off|no|false)$/i.test(env.QAHUB_REMINDERS ?? "")) return true;
+  try { return JSON.parse(fs.readFileSync(path.join(root, LINK_FILE), "utf8")).reminders === false; } catch { return false; }
+}
+/**
  * The project QA Hub said this folder's GitHub repo is (the session start asks it, ?repo=, when there's no qahub.json): kept in
  * <root>/.qahub/ (git-ignored), never written to the repo — qahub_link makes it permanent. 12 hours: an old answer fails
  * closed until the next session asks again. `null` forgets it.
@@ -416,16 +425,19 @@ export function alsoStarted(run = {}) {
 export function describeRun(run, origin) {
   const url = `${origin}${run.url}`;
   if (run.status === "running") return `Run ID #${run.number} is still running (${run.tests} test${run.tests === 1 ? "" : "s"}) — ${url}\nAsk again with qahub_results { run: ${run.number}, wait: true }.`;
-  const lines = [`Run ID #${run.number} finished: ${run.passed} passed, ${run.failed} failed${run.skipped ? `, ${run.skipped} skipped` : ""}${run.browser ? ` (${run.browser}${run.durationSec ? `, ${run.durationSec} s` : ""})` : ""}${run.failed || run.verdict !== "pass" ? "" : " — all passed"} — ${url}`];
+  // The test account failing to sign in is said apart (QA Hub's signInBlocked, counted inside skipped) — never "skipped".
+  const blocked = run.signInBlocked ?? 0, skipped = Math.max(0, (run.skipped ?? 0) - blocked);
+  const lines = [`Run ID #${run.number} finished: ${run.passed} passed, ${run.failed} failed${blocked ? `, ${blocked} couldn't sign in` : ""}${skipped ? `, ${skipped} skipped` : ""}${run.browser ? ` (${run.browser}${run.durationSec ? `, ${run.durationSec} s` : ""})` : ""}${run.failed || run.verdict !== "pass" ? "" : " — all passed"} — ${url}`];
   if (run.trial) lines.push("This was a try of a test that hasn't passed yet: it stays out of Results, and nobody is told. The first passing try goes into Results.");
   if (run.verdict === "stopped") lines.push(`It stopped before the end${run.stopReason ? `: ${run.stopReason}` : ""}.`);
   for (const f of run.failures ?? []) {
     lines.push(`- ${f.ref ?? "(deleted test)"} “${f.title}”${f.file ? ` (${f.file})` : ""} failed${f.failedStep ? ` at “${f.failedStep}”` : ""}${f.kind && KIND[f.kind] ? ` — ${KIND[f.kind]}` : ""}${f.since ? `; ${f.since}` : ""}.\n  ${f.error ?? "No error text."}${f.evidence?.length ? `\n  The app said: ${f.evidence.slice(0, 2).join(" | ")}` : ""}${whereItFailed(f.context, f.values)}`);
   }
+  if (blocked) lines.push(`The test account couldn't sign in, so ${blocked} test${blocked === 1 ? "" : "s"} didn't run — nothing was tested for ${blocked === 1 ? "it" : "them"}. Tell the user: fix that account in QA Hub (Settings → Test accounts) and run again; never treat this run as passing.`);
   if (run.notRun?.length) lines.push(`Didn't run: ${run.notRun.slice(0, 20).map((x) => `${x.ref ?? "(deleted test)"} “${x.title}”${x.reason ? ` (${x.reason})` : ""}`).join("; ")}${run.notRun.length > 20 ? "; …" : ""}.`);
   if (run.flaky?.length) lines.push(`Flaky: ${run.flaky.map((x) => `${x.ref} “${x.title}”`).join(", ")} — passed only on the second try; find what makes it unreliable (a wait for the wrong thing, data left by an earlier test).`);
   if (run.failed) lines.push("Next: for each failure decide whether the app is wrong (fix the app) or the test no longer matches the app (fix the test). Never make it pass by checking less or waiting longer. A step that waited for something that never came: look where it ended and what the page showed, then read the app's code for the step before it (what that click or save really does — a redirect, a dialog, a different page) — find out, don't guess a new locator. If the test created something before it failed, check it was cleaned up (finally) and say if anything was left behind. Then push and run again. The video and trace are on the run page.");
-  else if (run.skipped) lines.push("Skipped tests didn't run — usually because a test before them failed, or they have no recorded steps or stored file.");
+  else if (skipped) lines.push("Skipped tests didn't run — usually because a test before them failed, or they have no recorded steps or stored file.");
   return lines.join("\n");
 }
 
