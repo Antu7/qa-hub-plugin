@@ -1192,10 +1192,10 @@ test("plan review: approved, changes asked and rejected are told apart; still wa
   assert.match(words, /Still waiting for: TEST-2/);
 });
 
-test("a try of a test that hasn't passed yet says it stays out of Results", () => {
+test("a try of a test that hasn't passed yet says Results marks it Try and counts it nowhere", () => {
   const run = { number: 9, status: "finished", verdict: "fail", passed: 0, failed: 1, url: "/p/x/runs/9", trial: true, failures: [] };
-  assert.match(describeRun(run, "http://q"), /stays out of Results/);
-  assert.doesNotMatch(describeRun({ ...run, trial: false }, "http://q"), /stays out of Results/);
+  assert.match(describeRun(run, "http://q"), /marked Try, counted nowhere/);
+  assert.doesNotMatch(describeRun({ ...run, trial: false }, "http://q"), /marked Try/);
 });
 
 test("keep going: Claude goes back to work until the tests it builds are done", async () => {
@@ -2012,7 +2012,7 @@ test("an id taken out of a mobile app's screen — accessibilityIdentifier, andr
 test("1.0.0: the manifest and the server say the same version, and it is newer than every 0.x — an install on 0.12.4 is told to update, never the other way", async () => {
   const { VERSION } = await import("../server/qahub.mjs");
   const manifest = JSON.parse(fs.readFileSync(path.join(HERE, "../.claude-plugin/plugin.json"), "utf8"));
-  assert.equal(VERSION, "1.1.0");
+  assert.equal(VERSION, "1.1.1");
   assert.equal(manifest.version, VERSION, "one version, both places — the manifest is what Claude Code installs by");
   assert.equal(newer("1.0.0", "0.12.4"), true);
   assert.equal(newer("1.0.0", "0.99.99"), true, "compared as numbers, part by part — never as text");

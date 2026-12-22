@@ -428,7 +428,7 @@ export function describeRun(run, origin) {
   // The test account failing to sign in is said apart (QA Hub's signInBlocked, counted inside skipped) — never "skipped".
   const blocked = run.signInBlocked ?? 0, skipped = Math.max(0, (run.skipped ?? 0) - blocked);
   const lines = [`Run ID #${run.number} finished: ${run.passed} passed, ${run.failed} failed${blocked ? `, ${blocked} couldn't sign in` : ""}${skipped ? `, ${skipped} skipped` : ""}${run.browser ? ` (${run.browser}${run.durationSec ? `, ${run.durationSec} s` : ""})` : ""}${run.failed || run.verdict !== "pass" ? "" : " — all passed"} — ${url}`];
-  if (run.trial) lines.push("This was a try of a test that hasn't passed yet: it stays out of Results, and nobody is told. The first passing try goes into Results.");
+  if (run.trial) lines.push("This was a try of a test that hasn't passed yet: it is in Results marked Try, counted nowhere, and nobody is told. The first passing try counts.");
   if (run.verdict === "stopped") lines.push(`It stopped before the end${run.stopReason ? `: ${run.stopReason}` : ""}.`);
   for (const f of run.failures ?? []) {
     lines.push(`- ${f.ref ?? "(deleted test)"} “${f.title}”${f.file ? ` (${f.file})` : ""} failed${f.failedStep ? ` at “${f.failedStep}”` : ""}${f.kind && KIND[f.kind] ? ` — ${KIND[f.kind]}` : ""}${f.since ? `; ${f.since}` : ""}.\n  ${f.error ?? "No error text."}${f.evidence?.length ? `\n  The app said: ${f.evidence.slice(0, 2).join(" | ")}` : ""}${whereItFailed(f.context, f.values)}`);
@@ -931,7 +931,7 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       // QA Hub found the same run already going (this call is a retry): it's that run, not a second one.
       const said0 = run.alreadyStarted ? `Run ID #${run.number} was already started a moment ago (the same tests) — following it instead of starting another`
         : `Run ID #${run.number} started: ${run.tests} test${run.tests === 1 ? "" : "s"} on ${run.environment}`;
-      const said = run.trial ? `${said0} (a try — these tests haven't passed yet, so it stays out of Results until it passes)` : said0;
+      const said = run.trial ? `${said0} (a try — these tests haven't passed yet: Results shows it marked Try, counted once it passes)` : said0;
       const also = alsoStarted(run);
       if (!wait) return `${said} — ${qa.origin()}${run.url}\nRead it with qahub_results { run: ${run.number}, wait: true }.${also}`;
       return follow(p, run.number, true, also);
