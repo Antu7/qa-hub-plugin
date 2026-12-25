@@ -80,7 +80,7 @@ export function keepGoing(left, rounds, lastText = "", active = false, { calls, 
   if (left.write.length) lines.push(`- Approved, no code yet — write, push and run them: ${left.write.map(name).join(", ")}.`);
   if (left.run?.length) lines.push(`- Pushed, never run — run them twice: qahub_run { tests: ${JSON.stringify(left.run.map((t) => t.ref))}, repeat: 2 }: ${left.run.map(name).join(", ")}.`);
   if (left.fix.length) lines.push(`- Failed — read each failure (where it ended, the page, the screenshot), find the cause in the app's code, fix, push and run again (qahub_run { tests: [...], repeat: 2 }): ${left.fix.map((t) => `${name(t)} (${t.passes ?? 0} of 2 passes)`).join(", ")}.`);
-  if (left.waiting.length) lines.push(`- Waiting for a person's review: ${left.waiting.map(name).join(", ")} — don't wait for them: finish the rest, then end saying which plans wait for review (once approved, the next session writes them).`);
+  if (left.waiting.length) lines.push(`- Waiting for review in QA Hub (a person or QA Hub Bot): ${left.waiting.map(name).join(", ")} — don't wait for them: finish the rest, then end saying which plans wait for review (once approved, the next session writes them).`);
   lines.push("Never make a test pass by checking less or waiting longer. Stop only when you truly need the person (a missing test account, a real bug in the app, a decision only they can make): start your message with “Needs you:” and say what.");
   return { decision: "block", reason: lines.join("\n") };
 }

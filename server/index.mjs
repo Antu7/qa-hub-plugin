@@ -153,7 +153,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_plan",
-    description: "Required before writing code for new tests: send the test cases in plain words — title, module, type, priority, preconditions, every step with its expected result, and the behaviours each covers (add missing behaviours in `behaviours`). QA Hub refuses duplicates here. When the project reviews plans, a person approves them first and code for an unapproved plan is refused; otherwise they're approved at once.",
+    description: "Required before writing code for new tests: send the test cases in plain words — title, module, type, priority, preconditions, every step with its expected result, and the behaviours each covers (add missing behaviours in `behaviours`). QA Hub refuses duplicates here. When the project reviews plans, a person or QA Hub Bot approves them first and code for an unapproved plan is refused; otherwise they're approved at once.",
     inputSchema: {
       type: "object", additionalProperties: false, required: ["tests"],
       properties: {
@@ -223,7 +223,7 @@ export const TOOLS = [
   },
   {
     name: "qahub_wait_review",
-    description: "After qahub_plan says test cases wait for a person: wait here until each is decided in QA Hub — approved (write its code now), sent back with changes (plan it again with the change), or rejected (drop it) — then carry on by yourself. Tell the user first that you're waiting for their decision in QA Hub. Checks every few seconds, up to `minutes` (default 10).",
+    description: "After qahub_plan says test cases wait for approval: wait here until each is decided in QA Hub — approved (write its code now), sent back with changes (plan it again with the change), or rejected (drop it) — then carry on by yourself. Tell the user first that you're waiting for the decision in QA Hub. Checks every few seconds, up to `minutes` (default 10).",
     inputSchema: { type: "object", additionalProperties: false, required: ["tests"], properties: {
       tests: { type: "array", minItems: 1, maxItems: 50, items: { type: "string" }, description: "The refs waiting for review (TEST-00012)" },
       minutes: { type: "integer", minimum: 1, maximum: 15 },
@@ -732,7 +732,7 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       const waiting = res.planned.filter((x) => x.stage === "planned").length;
       const ready = res.planned.length - waiting;
       const lines = [];
-      if (waiting) lines.push(`${waiting} test case${waiting === 1 ? "" : "s"} waiting for a person to approve in QA Hub: ${qa.origin()}/p/${p}/tests?from=approval (Tests → Filter → From → Developers — waiting for approval) — they decide what “correct” is. Write the code for any approved ones, push and finish everything else, then end your turn telling the user which wait (with this link) — never sit waiting: once they're approved, the next session in this project writes them. Only if the user says they'll decide right now: qahub_wait_review { tests: [${res.planned.filter((x) => x.stage === "planned").map((x) => `"${x.ref}"`).join(", ")}] }. Code for an unapproved plan is refused.`);
+      if (waiting) lines.push(`${waiting} test case${waiting === 1 ? "" : "s"} waiting for approval in QA Hub, by a person or QA Hub Bot: ${qa.origin()}/p/${p}/tests?from=approval (Tests → Filter → From → Developers — waiting for approval) — the answer decides what “correct” is. Write the code for any approved ones, push and finish everything else, then end your turn telling the user which wait (with this link) — never sit waiting: once they're approved, the next session in this project writes them. Only if the user says they'll decide right now: qahub_wait_review { tests: [${res.planned.filter((x) => x.stage === "planned").map((x) => `"${x.ref}"`).join(", ")}] }. Code for an unapproved plan is refused.`);
       if (ready) lines.push(`${ready} test case${ready === 1 ? "" : "s"} approved — write ${ready === 1 ? "its" : "their"} code now: each test("…") named exactly as planned, its test.step names equal to the planned steps.`);
       for (const x of res.planned) lines.push(`- ${x.ref} “${x.title}” in ${x.module} (${x.stage})`);
       // Already a test (it has code): its design was updated, not a new test — change ITS code and push it.

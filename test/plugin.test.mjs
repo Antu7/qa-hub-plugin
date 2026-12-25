@@ -584,10 +584,12 @@ test("qahub_plan: test cases before code; says whether a person reviews them; re
   assert.match(said, /“Archive a quote” was dropped by a person/);
   planReview = true;
   said = await t.qahub_plan(plan);
-  assert.match(said, /waiting for a person to approve in QA Hub[\s\S]*\/p\/freight\/tests\?from=approval/);
+  assert.match(said, /waiting for approval in QA Hub, by a person or QA Hub Bot: [\s\S]*\/p\/freight\/tests\?from=approval/);
   assert.match(said, /never sit waiting[\s\S]*next session in this project writes them/); // waiting for a person never holds the session (2026-11-01)
   assert.match(said, /Only if the user says they'll decide right now: qahub_wait_review \{ tests: \["TEST-00010"\] \}/);
   planReview = false;
+  // Where QA Hub Bot reviews, it may answer: nothing Claude reads says only a person does.
+  for (const f of ["../server/index.mjs", "../hooks/keep-going.mjs", "../hooks/session-start.mjs", "../skills/write-tests/SKILL.md", "../README.md"]) assert.doesNotMatch(fs.readFileSync(new URL(f, import.meta.url), "utf8"), /a person approve[sd]|(?:wait|waiting|reviewed) (?:for|by) a person(?!\W+or QA Hub Bot| never holds)|a person's (?:decision|review: )/, f);
 });
 
 test("push forwards the design fields; gaps lead with behaviours", async () => {
@@ -813,7 +815,7 @@ test("approved plans nobody wrote yet come up at session start — the next sess
   try {
     const { out } = await hook("hooks/session-start.mjs", { cwd: app }, { CLAUDE_PLUGIN_OPTION_API_KEY: "qh_good", CLAUDE_PLUGIN_OPTION_SERVER: base });
     const said = JSON.parse(out).hookSpecificOutput.additionalContext;
-    assert.match(said, /APPROVED PLANS WAITING FOR CODE: a person approved a test plan in QA Hub that has no code yet: TEST-00020 “Delete a quote” \(Quotes, planned by Claude \(Ana\)\)\. Write them in this session/);
+    assert.match(said, /APPROVED PLANS WAITING FOR CODE: a test plan approved in QA Hub has no code yet: TEST-00020 “Delete a quote” \(Quotes, planned by Claude \(Ana\)\)\. Write them in this session/);
   } finally { moreTests = []; }
 });
 

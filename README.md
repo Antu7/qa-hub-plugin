@@ -49,7 +49,7 @@ redirect, and never over plain `http` except to this computer or the office netw
 - `qahub_link` — link this folder to a project
 - `qahub_gaps` — what to test next: untested areas, failing tests
 - `qahub_design` — one module's behaviours (what a user can do there) with how far each is proven, and QA Hub's guide for testing each kind
-- `qahub_plan` — test cases in plain words (steps with expected results, type, priority, preconditions, what they cover) before any code; reviewed by a person when the project asks for it
+- `qahub_plan` — test cases in plain words (steps with expected results, type, priority, preconditions, what they cover) before any code; reviewed by a person or QA Hub Bot when the project asks for it
 - `qahub_project` — the project's structure: the module tree (with addresses), hand-picked sets, every test (in a big project its title; a module's tests in full with `module`), spec folders and shared helpers, and the mobile app's build when it has one (phone tests are marked `[phone]`)
 - `qahub_find` — what already tests a behaviour (anyone's tests); SAME = QA Hub would refuse a new one as a duplicate
 - `qahub_code` — the app's code from the project's linked GitHub, read-only, for a QA without a checkout
@@ -61,7 +61,7 @@ redirect, and never over plain `http` except to this computer or the office netw
 - `qahub_look` — open a page of the app on the person's computer and read what is really there (each control's role and name, a picture) before writing a test for it
 - `qahub_helpers` — the project's shared helper functions, so one is imported instead of written twice
 - `qahub_fixes` / `qahub_fix_note` — failing tests a person asked Claude to fix (with the screenshot), and Claude's plain-words answer
-- `qahub_wait_review` — wait for a person's decision on planned test cases
+- `qahub_wait_review` — wait for the decision (a person's or QA Hub Bot's) on planned test cases
 - `qahub_bot_report` — only in QA Hub Bot's own jobs (Hydra starts them): what became of a gap it wrote no test for
 - `qahub_map` — send the app's list of modules, so QA Hub shows what has no tests
 
