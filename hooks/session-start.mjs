@@ -39,8 +39,12 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
   // The project and its fix requests are asked for at the same time as the key check, not after it: in a row they
   // could add two 3-second waits to every session start when QA Hub is slow. Ignored if the key check fails.
   // A project the person wasn't given answers 403: kept, so it's said now — not at Claude's first tool call.
-  const read = (p) => Promise.all([qa.call("GET", `/api/v1/projects/${p}`).catch((e) => ({ failed: e })), qa.call("GET", `/api/v1/projects/${p}/fixes?shots=0`).catch(() => null)]);
+  // session=1: QA Hub counts what it says of this developer's rejected tests as told, so each is said once.
+  const read = (p) => Promise.all([qa.call("GET", `/api/v1/projects/${p}?session=1`).catch((e) => ({ failed: e })), qa.call("GET", `/api/v1/projects/${p}/fixes?shots=0`).catch(() => null)]);
   let extra = linked ? read(project) : null;
+  // Tests this developer's Claude wrote that QA Hub Bot or a tester rejected: which, and why, as they are written there.
+  const quoted = (x, n) => `“${said(x, n).replace(/[“”]/g, '"')}”`;
+  const refused = (s) => { const r = s?.rejected ?? [], one = r.length === 1; return r.length ? ` REJECTED IN REVIEW: ${one ? "a test you wrote was rejected and is" : `${r.length} tests you wrote were rejected and are`} in QA Hub's recycle bin: ${r.slice(0, 8).map((x) => `${said(x.ref, 12)} ${quoted(x.title)}, because ${quoted(x.why, 600)}`).join("; ")}${r.length > 8 ? `; and ${r.length - 8} more` : ""}. Tell the user in one line. If the reason can be put right, offer to correct ${one ? "the test and push it" : "them and push them"} again under the same file and title; it is reviewed again.` : ""; };
   // No qahub.json: QA Hub says which project this folder's GitHub repo is (origin and upstream — a fork's), across the whole
   // company; asked with the key check. Only each repo's SHA-256 is sent, never its name: QA Hub matches it against the
   // repos linked to its projects, so a client's or a private repo's name never leaves this computer. Never written to
@@ -75,6 +79,7 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       if (!why) return false;
       try { fs.writeFileSync(`${START}.off`, why); } catch { /* the Stop hook then asks as before */ }
       text = `${who} TESTS CAN'T BE WRITTEN HERE YET for the QA Hub project “${project}”: ${why}. A company admin sets it up in QA Hub → Settings → Connections → GitHub (connect GitHub, then tick this app's repository) — ${qa.origin()}. Don't write, plan or push tests for this project until then, and don't call qahub_plan or qahub_push: QA Hub refuses them. If the user asks for tests, or you build something that should have tests, tell the user this once, in plain words.`;
+      text += refused(s);
       return true;
     })()) {
       // said above
@@ -84,6 +89,7 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       const [s, f] = await extra;
       if (found) text += ` ${found}`;
       if (s?.failed?.code === "forbidden") text += ` NO ACCESS: you don't have access to the QA Hub project “${project}” — ask an admin (or its project manager) to add you. Until then the qahub tools can't read or save its tests; tell the user once.`;
+      text += refused(s);
       if (s?.tests && s?.modules) text += ` This folder sends tests to ${project}: ${s.tests.filter((t) => !t.waitingFor).length} tests. Modules: ${s.modules.slice(0, 40).map((m) => `${said(m.name)} (${said(m.path)})`).join(", ") || "none yet"}${s.modules.length > 40 ? ", …" : ""}. Sets: ${s.sets?.map((x) => said(x.name)).join(", ") || "none"}. Teammates and people recording add tests too — before writing one, read qahub_project and check qahub_find so nothing is written twice; read qahub_knowledge before the app\'s code, and qahub_learn what you read; qahub_pull before editing a shared test file.`;
       // A project with a mobile app: said up front, so a test for it is written as a phone test ({ app }), never a page test.
       if (s?.tests && describeMobile(s)) text += ` ${describeMobile(s)}`;
