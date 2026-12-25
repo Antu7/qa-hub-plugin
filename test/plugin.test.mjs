@@ -2012,7 +2012,7 @@ test("an id taken out of a mobile app's screen — accessibilityIdentifier, andr
 test("1.0.0: the manifest and the server say the same version, and it is newer than every 0.x — an install on 0.12.4 is told to update, never the other way", async () => {
   const { VERSION } = await import("../server/qahub.mjs");
   const manifest = JSON.parse(fs.readFileSync(path.join(HERE, "../.claude-plugin/plugin.json"), "utf8"));
-  assert.equal(VERSION, "1.1.1");
+  assert.equal(VERSION, "1.2.0");
   assert.equal(manifest.version, VERSION, "one version, both places — the manifest is what Claude Code installs by");
   assert.equal(newer("1.0.0", "0.12.4"), true);
   assert.equal(newer("1.0.0", "0.99.99"), true, "compared as numbers, part by part — never as text");
@@ -2042,4 +2042,126 @@ test("the write-tests skill teaches phone tests in a section of its own — and 
   assert.match(d("qahub_run"), /phone test on QA Hub's phone/);
   assert.match(d("qahub_look"), /Web pages only/);
   assert.match(d("qahub_project"), /\[phone\]/);
+});
+
+// QA Hub Bot (Hydra 1.34.0): its writing jobs run this plugin with QAHUB_BOT=1, on a key of their own.
+/** QA Hub as a bot's key sees it, and its own folder with one test tried `streak` times in a row. */
+async function botWorld(streak, end = null) {
+  const { createHash } = await import("node:crypto");
+  const { proofText } = await import("../server/index.mjs");
+  const seen = [];
+  const w = { ended: end };
+  const hub = http.createServer((q, r) => {
+    let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => {
+      const out = (status, body) => { r.writeHead(status, { "Content-Type": "application/json" }); r.end(JSON.stringify(body)); };
+      if (w.ended === 401) return out(401, { error: { code: "unauthorized", message: "Missing, invalid or revoked API key" } });
+      if (q.url === "/api/v1/me") return out(200, { user: { name: "QA Hub Bot" }, company: { name: "Acme", active: true }, role: "member" });
+      if (q.method === "GET") return out(200, { updated: [] });
+      if (w.ended) return out(409, { error: { code: w.ended, message: "This job has ended." } });
+      seen.push({ url: q.url, body: JSON.parse(b), auth: q.headers.authorization });
+      return out(200, q.url.endsWith("/bot/report") ? { ok: true } : { refs: [{ ref: "TEST-00031", title: "Add a supplier", module: "Suppliers" }] });
+    });
+  });
+  await new Promise((ok) => hub.listen(0, "127.0.0.1", ok));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qh-bot-"));
+  const file = "qahub/suppliers/qahub-bot.spec.ts", code = "import { test } from '@playwright/test';\ntest('Add a supplier', async () => {});\n";
+  fs.mkdirSync(path.join(dir, "qahub/suppliers"), { recursive: true }); fs.mkdirSync(path.join(dir, ".qahub"));
+  fs.writeFileSync(path.join(dir, "qahub.json"), JSON.stringify({ project: "shop" }));
+  fs.writeFileSync(path.join(dir, file), code);
+  if (streak !== null) fs.writeFileSync(path.join(dir, ".qahub/proof.json"), JSON.stringify({ [`${file}#Add a supplier`]: { sha: createHash("sha1").update(proofText(code, "Add a supplier")).digest("hex"), streak, ...(streak ? {} : { failKind: "bug" }) } }));
+  const env = { QAHUB_KEY: "qh_live_bot", QAHUB_SERVER: `http://127.0.0.1:${hub.address().port}` };
+  return Object.assign(w, { seen, dir, file, env, push: (t = {}) => ({ files: [file], tests: [{ file, title: "Add a supplier", module: "Suppliers", steps: ["Add it"], gap: 2, ...t }] }),
+    bot: tools({ ...env, QAHUB_BOT: "1" }, dir), person: tools(env, dir), close: () => { hub.close(); fs.rmSync(dir, { recursive: true, force: true }); } });
+}
+
+test("QA Hub Bot's push: one clean pass of the exact code is enough, none is still refused — and everyone else still needs two", async () => {
+  process.env.QAHUB_CHAT = "1"; // Hydra's chats, the bot's among them
+  try {
+    const once = await botWorld(1);
+    try {
+      await assert.rejects(once.person.qahub_push(once.push()), /passed once, not twice[\s\S]*repeat: 2[\s\S]*Nothing was sent/, "a person's chat");
+      assert.equal(once.seen.length, 0);
+      assert.match(await once.bot.qahub_push(once.push()), /TEST-00031/);
+      assert.equal(once.seen[0].body.tests[0].gap, 2, "its gap goes with the test");
+      assert.equal(once.seen[0].body.proven, undefined, "one pass is never sent as QA Hub's two-pass proof");
+    } finally { once.close(); }
+    for (const [streak, why] of [[null, /never tried/], [0, /its last try failed/]]) {
+      const w = await botWorld(streak);
+      try {
+        await assert.rejects(w.bot.qahub_push(w.push()), (e) => why.test(e.message) && /repeat: 1/.test(e.message) && /qahub_bot_report/.test(e.message) && !/knownBug|twice/.test(e.message));
+        // A bug the bot sees is reported, never pushed as a known bug; and changed code is not the code that passed.
+        await assert.rejects(w.bot.qahub_push(w.push({ knownBug: "the supplier isn't saved" })), /qahub_bot_report/);
+        assert.equal(w.seen.length, 0, "nothing sent");
+      } finally { w.close(); }
+    }
+    const changed = await botWorld(1);
+    try {
+      fs.appendFileSync(path.join(changed.dir, changed.file), "// changed since\n");
+      await assert.rejects(changed.bot.qahub_push(changed.push()), /changed since it last passed/);
+      // One that switches account can't be tried here, so the bot never saves it untried.
+      fs.writeFileSync(path.join(changed.dir, changed.file), "test('Add a supplier', async () => { await qahub.signInAs(page, 'hr'); });\n");
+      await assert.rejects(changed.bot.qahub_push(changed.push()), /Not proven yet/);
+      assert.equal(changed.seen.length, 0);
+    } finally { changed.close(); }
+  } finally { delete process.env.QAHUB_CHAT; }
+});
+
+test("QA Hub Bot's push needs its pass whatever else is set: never only because QAHUB_CHAT is", async () => {
+  assert.equal(process.env.QAHUB_CHAT, undefined);
+  const w = await botWorld(null);
+  try { await assert.rejects(w.bot.qahub_push(w.push()), /never tried/); } finally { w.close(); }
+});
+
+test("qahub_bot_report and gap are there only for QA Hub Bot; a report goes to its own route", async () => {
+  const { toolList } = await import("../server/index.mjs");
+  const props = (list) => list.find((t) => t.name === "qahub_push").inputSchema.properties.tests.items;
+  for (const env of [{}, { QAHUB_CHAT: "1" }, { QAHUB_BOT: "0" }]) {
+    assert.equal(toolList(env), TOOLS, "everyone else's tools, unchanged");
+    assert.equal(tools(env, os.tmpdir()).qahub_bot_report, undefined);
+  }
+  assert.ok(!TOOLS.some((t) => t.name === "qahub_bot_report") && !props(TOOLS).properties.gap);
+  const bots = toolList({ QAHUB_BOT: "1" });
+  assert.deepEqual(bots.map((t) => t.name), [...TOOLS.map((t) => t.name), "qahub_bot_report"]);
+  assert.equal(props(bots).properties.gap.type, "integer");
+  assert.ok(props(bots).required.includes("gap") && !props(bots).properties.knownBug);
+  assert.ok(!props(TOOLS).properties.gap && props(TOOLS).properties.knownBug, "the shared list wasn't changed by asking");
+  const report = bots.at(-1);
+  assert.deepEqual(report.inputSchema.required, ["gap", "outcome", "why"]);
+  assert.deepEqual(report.inputSchema.properties.outcome.enum, ["skipped", "bug"]);
+
+  const w = await botWorld(null);
+  try {
+    const bug = { gap: 1, outcome: "bug", why: "The supplier's country isn't saved.", file: "shop/api/suppliers.ts", line: 41, quote: "country: input.country" };
+    assert.match(await w.bot.qahub_bot_report(bug), /Gap 1/);
+    assert.deepEqual([w.seen[0].url, w.seen[0].body, w.seen[0].auth], ["/api/v1/projects/shop/bot/report", bug, "Bearer qh_live_bot"]);
+  } finally { w.close(); }
+});
+
+test("QA Hub ended the bot's job (bot_ended, or its key is revoked): every tool says to stop, in words Hydra knows — a person's 401 reads as before", async () => {
+  for (const end of ["bot_ended", 401]) {
+    const w = await botWorld(1, end);
+    try {
+      for (const go of [() => w.bot.qahub_push(w.push()), () => w.bot.qahub_bot_report({ gap: 1, outcome: "skipped", why: "It needs a second account." })]) {
+        await assert.rejects(go(), (e) => e.message.startsWith("QA Hub ended this job") && /Stop/.test(e.message) && !/\/plugin|API key/.test(e.message));
+      }
+    } finally { w.close(); }
+  }
+  const w = await botWorld(1, "conflict");
+  try { await assert.rejects(w.bot.qahub_push(w.push()), (e) => !e.message.startsWith("QA Hub ended this job"), "any other 409 is an answer to act on"); } finally { w.close(); }
+  await assert.rejects(as("qh_revoked").qahub_status(), /API key is not valid[\s\S]*\/account/);
+});
+
+test("over stdio: Claude Code sees qahub_bot_report only when Hydra set QAHUB_BOT", async () => {
+  for (const [env, has] of [[{ QAHUB_BOT: "1" }, true], [{}, false]]) {
+    const child = spawn(process.execPath, [path.join(HERE, "../server/index.mjs")], { cwd: app, env: { PATH: process.env.PATH, QAHUB_KEY: "qh_good", QAHUB_SERVER: base, ...env } });
+    try {
+      let out = "";
+      child.stdout.on("data", (d) => { out += d; });
+      for (const [id, method, params] of [[1, "tools/list", {}], [2, "tools/call", { name: "qahub_bot_report", arguments: { gap: 1, outcome: "skipped", why: "It needs a second account." } }]]) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      for (let i = 0; i < 100 && out.split("\n").length < 3; i++) await new Promise((r) => setTimeout(r, 50));
+      const [list, call] = out.trim().split("\n").map((l) => JSON.parse(l)).sort((a, b) => a.id - b.id);
+      assert.equal(list.result.tools.some((t) => t.name === "qahub_bot_report"), has);
+      assert.equal(call.error?.message === "Unknown tool qahub_bot_report", !has);
+    } finally { child.kill(); }
+  }
 });

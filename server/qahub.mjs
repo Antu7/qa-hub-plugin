@@ -8,7 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.1.1";
+export const VERSION = "1.2.0";
+/** A writing job of QA Hub Bot (Hydra sets QAHUB_BOT for those only, on a key of the job's own): one clean pass is enough to push, and it reports what it can't do. */
+export const isBot = (env = process.env) => env.QAHUB_BOT === "1";
+/** Its job is over. Hydra ends the job when a tool's answer starts with these words (packages/cli/bin/chat.mjs BOT_ENDED) — keep the two the same. */
+const BOT_ENDED = "QA Hub ended this job";
 /**
  * Text from QA Hub put into Claude's context (a module's name, a test's title, a person's note): one line, capped — it
  * can't start a new paragraph that reads like an instruction. DATA_NOTE says, beside it, what it is.
@@ -44,8 +48,9 @@ export function serverUrl(raw) {
 }
 
 /** Plain-language reasons the server gave, by status. The key is never part of a message. */
-function explain(status, body, server) {
+function explain(status, body, server, bot) {
   const said = body?.error?.message;
+  if (bot && (status === 401 || body?.error?.code === "bot_ended")) return new QaHubError(`${BOT_ENDED}. Stop here: nothing more is taken.`, "bot_ended");
   if (status === 401) return new QaHubError(`Your QA Hub API key is not valid (wrong, revoked, or your access was removed). Make a new one at ${server}/account, then run /plugin, open qahub and update the key.`, "unauthorized");
   if (status === 402) return new QaHubError(`Your company's QA Hub plan has ended, so Claude can't send tests. Renew it at ${server}/account.`, "plan_expired");
   if (status === 403) return new QaHubError(said || "Your role in QA Hub can't do this. Ask an owner of your company's QA Hub.", "forbidden");
@@ -54,7 +59,7 @@ function explain(status, body, server) {
   return new QaHubError(said || `QA Hub answered ${status}.`, "server");
 }
 
-export function client({ key = process.env.QAHUB_KEY, server = process.env.QAHUB_SERVER, fetchImpl = fetch, timeoutMs = 30_000 } = {}) {
+export function client({ key = process.env.QAHUB_KEY, server = process.env.QAHUB_SERVER, fetchImpl = fetch, timeoutMs = 30_000, bot = isBot() } = {}) {
   key = String(key ?? "").trim();
   let base;
   const ready = () => {
@@ -98,7 +103,7 @@ export function client({ key = process.env.QAHUB_KEY, server = process.env.QAHUB
         ? `QA Hub at ${origin} isn't answering properly right now (${res.status} — it may be restarting or updating). Nothing was saved; try again in a minute.`
         : `QA Hub at ${origin} didn't answer properly (${res.status}), so what you sent may have been saved — check before sending it again.`, "unavailable");
     }
-    if (!res.ok) throw explain(res.status, json, origin);
+    if (!res.ok) throw explain(res.status, json, origin, bot);
     // A page that answers but isn't QA Hub (a website, a login portal, a typo'd address) — never read as "no data".
     if (!json || typeof json !== "object") throw new QaHubError(`${origin} answered, but not like QA Hub does. Check the QA Hub address in the plugin settings (/plugin → qahub).`, "not_qahub");
     return json;

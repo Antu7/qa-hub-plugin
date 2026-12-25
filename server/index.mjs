@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { client, gitBranch, isMain, QaHubError, said, VERSION } from "./qahub.mjs";
+import { client, gitBranch, isBot, isMain, QaHubError, said, VERSION } from "./qahub.mjs";
 
 const LINK_FILE = "qahub.json"; // in the app's repository: { "project": "<slug>" }
 const MAX_FILE = 512 * 1024;
@@ -389,6 +389,34 @@ export const TOOLS = [
 const FOLDER = { type: "string", description: "The full path of the folder you're working in (your current working directory) when it isn't where Claude Code started — e.g. a git worktree of this app. Its files and branch are used." };
 for (const t of TOOLS) t.inputSchema.properties.folder = FOLDER;
 
+const BOT_REPORT = {
+  name: "qahub_bot_report",
+  description: "Say what became of a gap you don't push a test for: \"skipped\" (you can't do it, and why) or \"bug\" (the app does something else than its code says: name the code's file, line and the line itself). Every gap ends with a push or a report.",
+  inputSchema: {
+    type: "object", additionalProperties: false, required: ["gap", "outcome", "why"],
+    // The limits QA Hub's route enforces (bot.ts report).
+    properties: {
+      gap: { type: "integer", minimum: 1, description: "The gap's number in your brief" },
+      outcome: { type: "string", enum: ["skipped", "bug"] },
+      why: { type: "string", minLength: 10, maxLength: 600, description: "In plain words. skipped: what stopped you. bug: what the code says must happen, and what the app did" },
+      file: { type: "string", minLength: 1, maxLength: 300, description: "bug: the code's file that says what should happen, as qahub_code shows it (required)" },
+      line: { type: "integer", minimum: 1, description: "bug: its line" },
+      quote: { type: "string", maxLength: 1000, description: "bug: that line, exactly as it is" },
+      folder: FOLDER,
+    },
+  },
+};
+/** The tools this session gets: QA Hub Bot's also reports a gap, and says which gap each test it pushes closes. Exported for its test. */
+export function toolList(env = process.env) {
+  if (!isBot(env)) return TOOLS;
+  const all = structuredClone(TOOLS);
+  const test = all.find((t) => t.name === "qahub_push").inputSchema.properties.tests.items;
+  test.required.push("gap");
+  test.properties.gap = { type: "integer", minimum: 1, description: "The number of the gap in your brief this test closes: one test a gap" };
+  delete test.properties.knownBug; // a bug it sees is reported, never pushed
+  return [...all, BOT_REPORT];
+}
+
 const KIND = { bug: "the app broke", missing: "something on the page changed — check whether the app or the test is right", blocked: "a captcha or bot wall stopped it (not a bug)",
   setup: "a step couldn't be done (covered, hidden, disabled, a page that didn't open), so the test never reached its checks — find what got in the way before calling it a bug" };
 /**
@@ -602,7 +630,8 @@ export function gitCommon(dir) {
 }
 
 export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch, { pollMs = 3_000, waitMs = 5 * 60_000, reviewMs = 8_000, sessionStart = SESSION_START } = {}) {
-  const qa = client({ key: env.QAHUB_KEY, server: env.QAHUB_SERVER, fetchImpl });
+  const bot = isBot(env);
+  const qa = client({ key: env.QAHUB_KEY, server: env.QAHUB_SERVER, fetchImpl, bot });
   // Where Claude Code started — and, for one call, the folder Claude works in when it says so (`folder`: a git worktree
   // of this app, or a folder inside it, 2026-11-11): its files, branch and link, never the main checkout's.
   const home = appRoot(cwd);
@@ -1005,7 +1034,10 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       // sent — or failed its last try on a check and is marked a known app bug (tagged, so the person sees it); one that
       // switches account is saved untried (a try can't switch — QA Hub's runs prove it, switchesAccount). Refused
       // here, before anything is sent (unprovenTests).
-      if (process.env.QAHUB_CHAT && tests.length) {
+      if (bot) {
+        const unproven = unprovenTests(root(), tests, { bot });
+        if (unproven.length) throw new QaHubError(`Not proven yet: ${unproven.map((t) => `“${t.title}” (${t.why})`).join("; ")}. Try it with try_tests (repeat: 1) until it passes once with this exact code, or report its gap with qahub_bot_report. Nothing was sent.`);
+      } else if (process.env.QAHUB_CHAT && tests.length) {
         const unproven = unprovenTests(root(), tests);
         if (unproven.length) throw new QaHubError(`Not proven yet: ${unproven.map((t) => `“${t.title}” (${t.why})`).join("; ")}. Try ${unproven.length === 1 ? "it" : "them"} with try_tests (repeat: 2) until ${unproven.length === 1 ? "it passes" : "they pass"} twice in a row with this exact code — or, if one fails on a CHECK only because the APP is wrong, keep the right check and push it now with knownBug: "<what's wrong>" and say "Bug found: …" — it waits for the person's approval. Nothing was sent.`);
         for (const t of tests) if (t.knownBug) {
@@ -1051,6 +1083,10 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
         capped(res),
       ].join("\n");
     },
+    ...(bot ? { async qahub_bot_report({ project, gap, outcome, why, file, line, quote } = {}) {
+      await qa.call("POST", `/api/v1/projects/${projectOf(project)}/bot/report`, { gap, outcome, why, file, line, quote });
+      return `Gap ${gap} is reported (${outcome}). Go on with the next gap, or end if it was the last.`;
+    } } : {}),
   });
 }
 
@@ -1120,9 +1156,11 @@ function helpersOf(src, file, read) {
  * pass let a flaky test reach review as "✓ passed" (2026-11-11 review). A test marked knownBug must have FAILED its last
  * try of this exact code on a check (failKind "bug": the app did the wrong thing) — a wrong locator or a wait that ran out
  * is the test's own problem, and three of those in a row became a false "Bug found" (same review).
+ * QA Hub Bot's (`bot`): one pass is enough — a second Claude judges each test, and QA Hub runs it, before it goes live.
  */
-export function unprovenTests(root, tests) {
+export function unprovenTests(root, tests, { bot = false } = {}) {
   const proof = proofOf(root);
+  if (bot) return tests.map((t) => ({ title: t.title, why: t.knownBug ? "a bug is reported with qahub_bot_report, never pushed" : notProven(root, proof, t, 1) })).filter((x) => x.why);
   return tests.map((t) => ({ title: t.title, why: t.knownBug ? notABug(root, proof, t) : switchesAccount(root, t) ? null : notProven(root, proof, t, 2) })).filter((x) => x.why);
 }
 
@@ -1207,6 +1245,7 @@ function capped(x, max = 6_000) {
 // ---- MCP over stdio ------------------------------------------------------------------------------
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]; // what this server can speak; newest first
 export function serve(input = process.stdin, output = process.stdout, impl = tools()) {
+  const list = toolList();
   const send = (msg) => output.write(JSON.stringify(msg) + "\n");
   const rl = readline.createInterface({ input });
   rl.on("line", async (line) => {
@@ -1219,9 +1258,9 @@ export function serve(input = process.stdin, output = process.stdout, impl = too
         return send({ jsonrpc: "2.0", id, result: { protocolVersion: PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[0], capabilities: { tools: {} }, serverInfo: { name: "qahub", version: VERSION } } });
       }
       if (method === "ping") return send({ jsonrpc: "2.0", id, result: {} });
-      if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+      if (method === "tools/list") return send({ jsonrpc: "2.0", id, result: { tools: list } });
       if (method === "tools/call") {
-        const fn = Object.hasOwn(impl, String(params?.name)) && TOOLS.some((t) => t.name === params.name) ? impl[params.name] : null; // never an inherited "constructor", nor a tool not listed here
+        const fn = Object.hasOwn(impl, String(params?.name)) && list.some((t) => t.name === params.name) ? impl[params.name] : null; // never an inherited "constructor", nor a tool not listed here
         if (!fn) return send({ jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool ${params?.name}` } });
         try {
           const out = await fn(params.arguments ?? {});

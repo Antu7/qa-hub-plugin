@@ -62,6 +62,7 @@ redirect, and never over plain `http` except to this computer or the office netw
 - `qahub_helpers` — the project's shared helper functions, so one is imported instead of written twice
 - `qahub_fixes` / `qahub_fix_note` — failing tests a person asked Claude to fix (with the screenshot), and Claude's plain-words answer
 - `qahub_wait_review` — wait for a person's decision on planned test cases
+- `qahub_bot_report` — only in QA Hub Bot's own jobs (Hydra starts them): what became of a gap it wrote no test for
 - `qahub_map` — send the app's list of modules, so QA Hub shows what has no tests
 
 **Professional tests, enforced:** every module has behaviours, and each should be **proven** by a test whose code really checks it. QA Hub reads a pushed test's code: a create or edit test must read its typed values back after reopening, a delete test must check the item is gone, a validation test must check the message and that nothing was saved, and a page-opens-only test must be type smoke — otherwise the push is refused, saying what's missing. The Coverage page shows every behaviour as proven, failing, weak, not run, planned or untested.
