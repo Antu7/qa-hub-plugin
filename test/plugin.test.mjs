@@ -2058,7 +2058,7 @@ test("an id taken out of a mobile app's screen — accessibilityIdentifier, andr
 test("1.0.0: the manifest and the server say the same version, and it is newer than every 0.x — an install on 0.12.4 is told to update, never the other way", async () => {
   const { VERSION } = await import("../server/qahub.mjs");
   const manifest = JSON.parse(fs.readFileSync(path.join(HERE, "../.claude-plugin/plugin.json"), "utf8"));
-  assert.equal(VERSION, "1.2.0");
+  assert.equal(VERSION, "1.2.1");
   assert.equal(manifest.version, VERSION, "one version, both places — the manifest is what Claude Code installs by");
   assert.equal(newer("1.0.0", "0.12.4"), true);
   assert.equal(newer("1.0.0", "0.99.99"), true, "compared as numbers, part by part — never as text");
@@ -2217,4 +2217,18 @@ test("over stdio: Claude Code sees qahub_bot_report only when Hydra set QAHUB_BO
       assert.equal(call.error?.message === "Unknown tool qahub_bot_report", !has);
     } finally { child.kill(); }
   }
+});
+
+test("1.2.1: qahub_code gives a long file in parts Claude Code doesn't cut (50,000 characters), each saying how to get the next", async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => `line ${i + 1} ${"x".repeat(40)}`);
+  const say = async (url) => new Response(JSON.stringify(String(url).includes("/code?") ? { path: "shop/views.py", text: lines.join("\n") } : { ok: true, user: { name: "Ana" }, company: { name: "Shop", active: true } }), { status: 200, headers: { "Content-Type": "application/json" } });
+  const t = tools({ QAHUB_KEY: "qh_good", QAHUB_SERVER: "http://127.0.0.1:1" }, HERE, say), got = [];
+  for (let from = 1, n = 0; from; n++) {
+    assert.ok(n < 20, "it ends");
+    const text = await t.qahub_code({ project: "shop", path: "shop/views.py", ...(from > 1 ? { from } : {}) });
+    assert.ok(text.length < 45_000, `${text.length} characters`);
+    got.push(...text.split("\n").slice(2));
+    from = Number(/qahub_code \{ path, from: (\d+) \}/.exec(text.split("\n")[0])?.[1] ?? 0);
+  }
+  assert.deepEqual(got, lines);
 });

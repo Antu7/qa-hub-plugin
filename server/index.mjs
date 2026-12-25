@@ -203,9 +203,9 @@ export const TOOLS = [
   },
   {
     name: "qahub_code",
-    description: "The app's code from the project's GitHub repo, read-only — for when this folder doesn't have the app's code (a QA without a checkout). One of: path (a file's text), search (files whose code mentions some words, e.g. a button's label or an error message), under (the files in a folder; \"\" for the whole repo). Read qahub_knowledge first; after reading, qahub_learn what you found so nobody reads it again.",
+    description: "The app's code from the project's GitHub repo, read-only — for when this folder doesn't have the app's code (a QA without a checkout). One of: path (a file's text; a long file comes in parts, its first line then says how to get the next), search (files whose code mentions some words, e.g. a button's label or an error message), under (the files in a folder; \"\" for the whole repo). Read qahub_knowledge first; after reading, qahub_learn what you found so nobody reads it again.",
     inputSchema: { type: "object", additionalProperties: false, properties: {
-      path: { type: "string" }, search: { type: "string" }, under: { type: "string" },
+      path: { type: "string" }, from: { type: "integer", minimum: 1, description: "With path: the line to start at" }, search: { type: "string" }, under: { type: "string" },
       project: { type: "string", description: "Leave out to use the linked project" },
     } },
   },
@@ -777,12 +777,25 @@ export function tools(env = process.env, cwd = process.cwd(), fetchImpl = fetch,
       return told + place + lines.join("\n");
     },
 
-    async qahub_code({ path, search, under, project } = {}) {
+    async qahub_code({ path, from = 1, search, under, project } = {}) {
       await qa.whoami();
       const p = projectOf(project);
       const q = path ? `path=${encodeURIComponent(path)}` : search ? `search=${encodeURIComponent(search)}` : `under=${encodeURIComponent(under ?? "")}`;
       const r = await qa.call("GET", `/api/v1/projects/${p}/code?${q}`);
-      if ("text" in r) return r.text === null ? `${r.path}: ${r.note}` : `${r.path}${r.note ? ` (${r.note})` : ""}\n\n${r.text}`;
+      if ("text" in r && r.text === null) return `${r.path}: ${r.note}`;
+      if ("text" in r) {
+        // Claude Code cuts a tool's answer at 50,000 characters: a long file comes in parts of 40,000.
+        const all = r.text.split("\n"), part = [];
+        if (from > all.length) return `${r.path} has ${all.length} lines`;
+        for (let i = from - 1, room = 40_000; i < all.length; i++) {
+          const l = all[i].length > 20_000 ? `${all[i].slice(0, 20_000)} … cut: this line has ${all[i].length} characters` : all[i];
+          if ((room -= l.length + 1) < 0 && part.length) break;
+          part.push(l);
+        }
+        const to = from + part.length - 1;
+        const notes = [r.note, (from > 1 || to < all.length) && `lines ${from}–${to} of ${all.length}${to < all.length ? `; the rest: qahub_code { path, from: ${to + 1} }` : ""}`].filter(Boolean);
+        return `${r.path}${notes.length ? ` (${notes.join("; ")})` : ""}\n\n${part.join("\n")}`;
+      }
       if ("search" in r) return r.files.length ? `Files mentioning “${r.search}”:\n${r.files.join("\n")}` : `No file mentions “${r.search}”.`;
       return `${r.files.length} files${r.under ? ` in ${r.under}` : ""}${r.note ? ` — ${r.note}` : ""}:\n${r.files.join("\n")}`;
     },

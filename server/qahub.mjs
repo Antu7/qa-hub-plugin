@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.2.1";
 /** A writing job of QA Hub Bot (Hydra sets QAHUB_BOT for those only, on a key of the job's own): one clean pass is enough to push, and it reports what it can't do. */
 export const isBot = (env = process.env) => env.QAHUB_BOT === "1";
 /** Its job is over. Hydra ends the job when a tool's answer starts with these words (packages/cli/bin/chat.mjs BOT_ENDED) — keep the two the same. */
