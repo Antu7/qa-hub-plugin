@@ -2141,13 +2141,20 @@ test("QA Hub ended the bot's job (bot_ended, or its key is revoked): every tool 
   for (const end of ["bot_ended", 401]) {
     const w = await botWorld(1, end);
     try {
-      for (const go of [() => w.bot.qahub_push(w.push()), () => w.bot.qahub_bot_report({ gap: 1, outcome: "skipped", why: "It needs a second account." })]) {
+      for (const go of [() => w.bot.qahub_push(w.push()), () => w.bot.qahub_bot_report({ gap: 1, outcome: "skipped", why: "It needs a second account." }),
+        ...(end === 401 ? [() => w.bot.qahub_code({ search: "supplier" }), () => w.bot.qahub_knowledge({}), () => w.bot.qahub_helpers({})] : [])]) { // a revoked key: by whichever tool, reading ones too
         await assert.rejects(go(), (e) => e.message.startsWith("QA Hub ended this job") && /Stop/.test(e.message) && !/\/plugin|API key/.test(e.message));
       }
     } finally { w.close(); }
   }
-  const w = await botWorld(1, "conflict");
-  try { await assert.rejects(w.bot.qahub_push(w.push()), (e) => !e.message.startsWith("QA Hub ended this job"), "any other 409 is an answer to act on"); } finally { w.close(); }
+  for (const code of ["conflict", "gap_answered"]) { // gap_answered: that gap has its answer, the job goes on
+    const w = await botWorld(1, code);
+    try {
+      for (const go of [() => w.bot.qahub_push(w.push()), () => w.bot.qahub_bot_report({ gap: 1, outcome: "skipped", why: "It needs a second account." })]) {
+        await assert.rejects(go(), (e) => !e.message.includes("QA Hub ended this job") && /This job has ended\./.test(e.message), "any other 409 is an answer to act on, in QA Hub's words");
+      }
+    } finally { w.close(); }
+  }
   await assert.rejects(as("qh_revoked").qahub_status(), /API key is not valid[\s\S]*\/account/);
 });
 
