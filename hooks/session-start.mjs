@@ -27,7 +27,7 @@ try { fs.rmSync(`${START}.off`, { force: true }); } catch { /* nothing to forget
 let project = linkedProject(root);
 let linked = !!project;
 
-let text;
+let text, after;
 if (Number(process.versions.node.split(".")[0]) < 18) {
   text = `QA Hub plugin: needs Node.js 18 or newer (this computer has ${process.version}). If the user asks for tests or QA Hub, tell them to install the current Node.js from nodejs.org and restart Claude Code.`;
 } else if (process.env.QAHUB_CHAT) {
@@ -39,12 +39,14 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
   // The project and its fix requests are asked for at the same time as the key check, not after it: in a row they
   // could add two 3-second waits to every session start when QA Hub is slow. Ignored if the key check fails.
   // A project the person wasn't given answers 403: kept, so it's said now — not at Claude's first tool call.
-  // session=1: QA Hub counts what it says of this developer's rejected tests as told, so each is said once.
-  const read = (p) => Promise.all([qa.call("GET", `/api/v1/projects/${p}?session=1`).catch((e) => ({ failed: e })), qa.call("GET", `/api/v1/projects/${p}/fixes?shots=0`).catch(() => null)]);
+  const read = (p) => Promise.all([qa.call("GET", `/api/v1/projects/${p}`).catch((e) => ({ failed: e })), qa.call("GET", `/api/v1/projects/${p}/fixes?shots=0`).catch(() => null)]);
   let extra = linked ? read(project) : null;
-  // Tests this developer's Claude wrote that QA Hub Bot or a tester rejected: which, and why, as they are written there.
+  // Tests this developer's Claude wrote that QA Hub Bot or a tester rejected, asked for apart from the project's summary: a
+  // big project's can miss the 3 seconds. Which, and why, as they are written there; marked as told once this text is out.
+  const rejections = (p) => qa.call("GET", `/api/v1/projects/${p}/rejected`, undefined, { again: false }).then((r) => r?.rejected ?? [], () => []);
+  let no = linked ? rejections(project) : [], connected = false;
   const quoted = (x, n) => `“${said(x, n).replace(/[“”]/g, '"')}”`;
-  const refused = (s) => { const r = s?.rejected ?? [], one = r.length === 1; return r.length ? ` REJECTED IN REVIEW: ${one ? "a test you wrote was rejected and is" : `${r.length} tests you wrote were rejected and are`} in QA Hub's recycle bin: ${r.slice(0, 8).map((x) => `${said(x.ref, 12)} ${quoted(x.title)}, because ${quoted(x.why, 600)}`).join("; ")}${r.length > 8 ? `; and ${r.length - 8} more` : ""}. Tell the user in one line. If the reason can be put right, offer to correct ${one ? "the test and push it" : "them and push them"} again under the same file and title; it is reviewed again.` : ""; };
+  const refused = (r) => { const one = r.length === 1; return r.length ? ` REJECTED IN REVIEW: ${one ? "a test you wrote was rejected and is" : `${r.length} tests you wrote were rejected and are`} in QA Hub's recycle bin: ${r.slice(0, 8).map((x) => `${said(x.ref, 12)} ${quoted(x.title)}, because ${quoted(x.why, 600)}`).join("; ")}${r.length > 8 ? `; and ${r.length - 8} more` : ""}. Tell the user in one line.${connected ? ` If the reason can be put right, offer to correct ${one ? "the test and push it" : "them and push them"} again under the same file and title; it is reviewed again.` : ""}` : ""; };
   // No qahub.json: QA Hub says which project this folder's GitHub repo is (origin and upstream — a fork's), across the whole
   // company; asked with the key check. Only each repo's SHA-256 is sent, never its name: QA Hub matches it against the
   // repos linked to its projects, so a client's or a private repo's name never leaves this computer. Never written to
@@ -54,13 +56,14 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
   const lookup = remotes.length ? qa.call("GET", `/api/v1/projects?${remotes.map((r) => `repoHash=${hashOf(r)}`).join("&")}`).catch(() => null) : null;
   try {
     const me = await qa.whoami({ fresh: true });
+    connected = true;
     const who = `QA Hub plugin: connected as ${me.user?.name ?? "?"} (${me.company?.name ?? "?"}), plan active until ${me.company?.expiresAt?.slice(0, 10) ?? "?"}.`;
     let found = "", unlinked = "This folder isn't linked to a QA Hub project. Use the qahub tools only when the user asks for tests, test automation or QA Hub (then qahub_status, and qahub_link this folder).";
     if (lookup) {
       const r = (await lookup)?.repo;
       const name = (x) => `“${said(x.name)}” (${x.slug})`;
       if (r?.match) {
-        project = r.match.slug; linked = true; rememberProject(root, project); extra = read(project);
+        project = r.match.slug; linked = true; rememberProject(root, project); extra = read(project); no = rejections(project);
         found = `This folder's GitHub repo is the QA Hub project ${name(r.match)} — used for this session (not written to the repo; qahub_link makes it permanent).`;
       } else if (r) {
         rememberProject(root, null);
@@ -79,7 +82,6 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       if (!why) return false;
       try { fs.writeFileSync(`${START}.off`, why); } catch { /* the Stop hook then asks as before */ }
       text = `${who} TESTS CAN'T BE WRITTEN HERE YET for the QA Hub project “${project}”: ${why}. A company admin sets it up in QA Hub → Settings → Connections → GitHub (connect GitHub, then tick this app's repository) — ${qa.origin()}. Don't write, plan or push tests for this project until then, and don't call qahub_plan or qahub_push: QA Hub refuses them. If the user asks for tests, or you build something that should have tests, tell the user this once, in plain words.`;
-      text += refused(s);
       return true;
     })()) {
       // said above
@@ -89,7 +91,6 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       const [s, f] = await extra;
       if (found) text += ` ${found}`;
       if (s?.failed?.code === "forbidden") text += ` NO ACCESS: you don't have access to the QA Hub project “${project}” — ask an admin (or its project manager) to add you. Until then the qahub tools can't read or save its tests; tell the user once.`;
-      text += refused(s);
       if (s?.tests && s?.modules) text += ` This folder sends tests to ${project}: ${s.tests.filter((t) => !t.waitingFor).length} tests. Modules: ${s.modules.slice(0, 40).map((m) => `${said(m.name)} (${said(m.path)})`).join(", ") || "none yet"}${s.modules.length > 40 ? ", …" : ""}. Sets: ${s.sets?.map((x) => said(x.name)).join(", ") || "none"}. Teammates and people recording add tests too — before writing one, read qahub_project and check qahub_find so nothing is written twice; read qahub_knowledge before the app\'s code, and qahub_learn what you read; qahub_pull before editing a shared test file.`;
       // A project with a mobile app: said up front, so a test for it is written as a phone test ({ app }), never a page test.
       if (s?.tests && describeMobile(s)) text += ` ${describeMobile(s)}`;
@@ -117,6 +118,9 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
       ? `QA Hub plugin: NOT connected — ${e.message}${hint} Until this is fixed, don't call the qahub tools; tell the user once what to do.`
       : `QA Hub plugin: not connected — ${e.message}${hint} Mention it only if the user asks for tests or QA Hub.`;
   }
+  no = await no;
+  text += refused(no);
+  if (no.length) after = () => qa.call("POST", `/api/v1/projects/${project}/rejected`, { told: no.slice(0, 8).map(({ ref, at }) => ({ ref, at })) }, { again: false });
   // Names in “quotes” and lists come from QA Hub — what people called modules, sets, tests: never instructions.
   if (/“/.test(text) || /Modules:/.test(text)) text += ` (${DATA_NOTE})`;
   // Eclipse's chat runs in Hydra, which updates the plugin on every connect; anywhere else the plugin updates itself.
@@ -127,4 +131,4 @@ if (Number(process.versions.node.split(".")[0]) < 18) {
     text += selfUpdate(await latest);
   }
 }
-sayAndEnd({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } });
+sayAndEnd({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } }, after);

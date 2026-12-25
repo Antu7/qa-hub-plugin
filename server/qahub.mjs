@@ -184,9 +184,10 @@ export function hookMain(fn) {
   });
 }
 /** A hook's last word (JSON, or nothing), then the process ends — whatever is still open. */
-export function sayAndEnd(out) {
+/** `after`: done once Claude Code has the text, however it goes. */
+export function sayAndEnd(out, after) {
   if (!out) process.exit(0);
-  process.stdout.write(JSON.stringify(out), () => process.exit(0));
+  process.stdout.write(JSON.stringify(out), async () => { try { await after?.(); } catch { /* said again next time */ } process.exit(0); });
 }
 
 /** The session's id, safe in a file name (the hooks keep a little state per session). */
